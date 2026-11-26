@@ -118,6 +118,8 @@ The repo deploys as one Vercel project with two services (`vercel.json`): the Vi
 3. **Link and configure:** `vercel link`, then `python3 scripts/push_env_to_vercel.py` (stores secrets as Vercel Secrets, generates `AUTH_SECRET`, and asks for the password of the demo staff accounts).
 4. **Deploy:** push to `main` (with the GitHub integration) or run `vercel deploy --prod`.
 
+If a deployment shows **Blocked** (`TEAM_ACCESS_REQUIRED`), Vercel couldn't match the commit author to the account owner. The repo is private and the project is on the Hobby plan, so the commit email must be a verified email on the GitHub account that is connected to Vercel (GitHub → Settings → Emails).
+
 Production uses `IS_PRODUCTION=true`, keeps its data in the `prod` namespace (local development uses `dev`), and builds invite links from the project's production domain.
 
 ## Key settings (`.env`)
