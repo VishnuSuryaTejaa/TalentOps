@@ -73,12 +73,23 @@ def find_vercel() -> tuple[str, dict[str, str]] | None:
     candidates += sorted(glob.glob(os.path.expanduser("~/.nvm/versions/node/*/bin/vercel")), reverse=True)
     candidates += ["/opt/homebrew/bin/vercel", "/usr/local/bin/vercel", os.path.expanduser("~/.npm-global/bin/vercel"),
                    os.path.expanduser("~/.volta/bin/vercel"), os.path.expanduser("~/Library/pnpm/vercel")]
-    for path in candidates:
-        if path and os.path.exists(path):
-            env = dict(os.environ)
-            env["PATH"] = os.path.dirname(path) + os.pathsep + env.get("PATH", "")
-            return path, env
-    return None
+    best: tuple[tuple[int, ...], str, dict[str, str]] | None = None
+    for path in dict.fromkeys(c for c in candidates if c and os.path.exists(c)):
+        env = dict(os.environ)
+        env["PATH"] = os.path.dirname(path) + os.pathsep + env.get("PATH", "")
+        try:  # several installs can exist (one per Node version): use the newest CLI
+            out = subprocess.run([path, "--version"], capture_output=True, text=True, env=env, timeout=30)
+            m = re.search(r"(\d+)\.(\d+)\.(\d+)", out.stdout + out.stderr)
+            version = tuple(int(x) for x in m.groups()) if m else (0,)
+        except Exception:
+            continue
+        if best is None or version > best[0]:
+            best = (version, path, env)
+    if best is None:
+        return None
+    if best[0] < (50,):
+        print(f"Note: Vercel CLI {'.'.join(map(str, best[0]))} is old; if a step fails, run `npm i -g vercel@latest`.")
+    return best[1], best[2]
 
 
 VERCEL: tuple[str, dict[str, str]] | None = None
