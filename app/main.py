@@ -61,6 +61,14 @@ def create_app() -> FastAPI:
 
     app.add_middleware(FlushEventsMiddleware)
 
+    from fastapi.responses import JSONResponse
+    from app.services.doc_store import DocStoreUnavailable
+
+    @app.exception_handler(DocStoreUnavailable)
+    async def _storage_unavailable(_request, exc: DocStoreUnavailable):
+        # Deployment not finished (table missing / server key not set): say so instead of a bare 500.
+        return JSONResponse(status_code=503, content={"detail": "The service isn't fully set up yet. " + str(exc)})
+
     logger.info("Application middleware configured")
 
     from fastapi import Depends, Request
