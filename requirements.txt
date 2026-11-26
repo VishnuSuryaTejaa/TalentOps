@@ -1,0 +1,13 @@
+# TalentOps backend (Python 3.11)
+fastapi==0.115.0
+uvicorn==0.30.0
+websockets==15.0.1          # WebSocket support for the live interview room
+pydantic==2.12.5
+pydantic-settings==2.16.2
+httpx==0.27.2
+supabase==2.7.0
+openai==1.109.1             # OpenAI-compatible client used for Groq chat/embeddings
+langgraph==1.0.3            # screening pipeline graph
+pypdf==6.9.0                # resume parsing (PDF)
+pdfplumber==0.11.4          # resume parsing (PDF layout fallback)
+python-docx==1.1.2          # resume parsing (Word)

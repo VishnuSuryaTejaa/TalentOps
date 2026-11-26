@@ -1,0 +1,81 @@
+import React, { useEffect } from 'react';
+import { AuthProvider, useAuth, ROLE_HOME } from './lib/auth';
+import { navigate, usePath, match } from './lib/router';
+import AppShell from './layout/AppShell';
+import Login from './pages/Login';
+import InterviewRoom from './components/InterviewRoom';
+import { Loading } from './components/ui';
+
+import RecruiterOverview from './pages/recruiter/RecruiterOverview';
+import CandidatesPage from './pages/recruiter/CandidatesPage';
+import InterviewsPage from './pages/recruiter/InterviewsPage';
+import ManagerOverview from './pages/manager/ManagerOverview';
+import ReviewListPage from './pages/manager/ReviewListPage';
+import ReviewPage from './pages/manager/ReviewPage';
+import FairnessPage from './pages/manager/FairnessPage';
+import AdminOverview from './pages/admin/AdminOverview';
+import UsersPage from './pages/admin/UsersPage';
+import AuditPage from './pages/admin/AuditPage';
+import JobsPage from './pages/recruiter/JobsPage';
+import JobDetailPage from './pages/recruiter/JobDetailPage';
+import ApplicationPage from './pages/recruiter/ApplicationPage';
+import JobBoardsPage from './pages/recruiter/JobBoardsPage';
+import HiringRequestsPage from './pages/manager/HiringRequestsPage';
+import { CareersPage, JobPostPage } from './pages/careers/CareersPages';
+import { getToken } from './lib/api';
+
+// Route table: [pattern, component, roles allowed (admin always allowed)]
+const ROUTES = [
+  ['/recruiter', RecruiterOverview, ['recruiter']],
+  ['/recruiter/jobs', JobsPage, ['recruiter']],
+  ['/recruiter/jobs/:jobId', JobDetailPage, ['recruiter']],
+  ['/recruiter/applications/:appId', ApplicationPage, ['recruiter']],
+  ['/recruiter/job-boards', JobBoardsPage, ['recruiter']],
+  ['/recruiter/candidates', CandidatesPage, ['recruiter']],
+  ['/recruiter/interviews', InterviewsPage, ['recruiter']],
+  ['/manager', ManagerOverview, ['hiring_manager']],
+  ['/manager/requests', HiringRequestsPage, ['hiring_manager']],
+  ['/manager/interviews', ReviewListPage, ['hiring_manager']],
+  ['/manager/review/:roomId', ReviewPage, ['hiring_manager']],
+  ['/manager/fairness', FairnessPage, ['hiring_manager']],
+  ['/admin', AdminOverview, []],
+  ['/admin/users', UsersPage, []],
+  ['/admin/audit', AuditPage, []],
+];
+
+function Redirect({ to }) {
+  useEffect(() => { navigate(to, { replace: true }); }, [to]);
+  return null;
+}
+
+function StaffApp({ path }) {
+  const { user, loading } = useAuth();
+  if (loading) return <Loading label="Signing you in…" />;
+
+  if (path === '/login') return user ? <Redirect to={ROLE_HOME[user.role]} /> : <Login />;
+  if (!user && (path === '/' || path === '')) return <Redirect to="/careers" />;
+  if (!user) return <Redirect to={`/login${path && path !== '/' ? `?next=${encodeURIComponent(path)}` : ''}`} />;
+
+  for (const [pattern, Page, roles] of ROUTES) {
+    const params = match(pattern, path);
+    if (!params) continue;
+    if (user.role !== 'admin' && !roles.includes(user.role)) return <Redirect to={ROLE_HOME[user.role]} />;
+    return <AppShell path={path}><Page {...params} /></AppShell>;
+  }
+  return <Redirect to={ROLE_HOME[user.role]} />;
+}
+
+export default function App() {
+  const path = usePath();
+  const room = match('/interview/:roomId', path);
+  if (room) return <InterviewRoom roomId={room.roomId} />;  // candidates: no sign-in
+  if (path === '/careers' || path === '/careers/') return <CareersPage />;
+  const post = match('/careers/:slug', path);
+  if (post) return <JobPostPage slug={post.slug} />;
+  if ((path === '/' || path === '') && !getToken()) return <Redirect to="/careers" />;
+  return (
+    <AuthProvider>
+      <StaffApp path={path} />
+    </AuthProvider>
+  );
+}

@@ -1,0 +1,503 @@
+"""HR interview scheduling service.
+
+Flow
+────
+1. HR picks a candidate, role, date/time and duration → `schedule_interview()`
+   creates the `interviews` row, a SCHEDULED interview room, and emails the
+   candidate a join link.
+2. The candidate opens the link. `public_room_info()` tells the lobby whether
+   the room is open yet (`join_window()`): it opens JOIN_EARLY_MINUTES before
+   the slot and closes JOIN_LATE_MINUTES after the slot ends.
+3. HR can list, reschedule, cancel, or resend the invite.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import html as html_lib
+import logging
+import uuid
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from app.services.database import db
+from app.services.email_handler import send_email
+from app.supabase_client import log_event
+
+logger = logging.getLogger("talentops.interview_scheduler")
+
+JOIN_EARLY_MINUTES = 15   # candidate may enter the room this long before the slot
+JOIN_LATE_MINUTES = 30    # ...and up to this long after the scheduled end
+DEFAULT_DURATION_MINUTES = 30
+ACTIVE_STATUSES = {"SCHEDULED", "WAITING", "ACTIVE"}
+
+
+# ── time helpers ─────────────────────────────────────────────────────────────
+
+def parse_slot(slot_iso: str) -> dt.datetime:
+    """Parse an ISO timestamp; naive values are treated as UTC."""
+    value = dt.datetime.fromisoformat(slot_iso.strip().replace("Z", "+00:00"))
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=dt.timezone.utc)
+    return value.astimezone(dt.timezone.utc)
+
+
+def _now() -> dt.datetime:
+    return dt.datetime.now(dt.timezone.utc)
+
+
+def _tz(name: str | None) -> dt.tzinfo:
+    try:
+        return ZoneInfo(name or "UTC")
+    except Exception:
+        return dt.timezone.utc
+
+
+def format_slot(slot_iso: str, tz_name: str | None) -> tuple[str, str]:
+    try:
+        local = parse_slot(slot_iso).astimezone(_tz(tz_name))
+        return local.strftime("%A, %B %d, %Y"), local.strftime("%I:%M %p %Z").lstrip("0")
+    except Exception:
+        return slot_iso, ""
+
+
+def join_window(metadata: dict[str, Any], status: str) -> dict[str, Any]:
+    """Decide whether a candidate may enter the room right now."""
+    status = (status or "SCHEDULED").upper()
+    if metadata.get("cancelled"):
+        return {"can_join": False, "reason": "cancelled", "message": "This interview has been cancelled."}
+    if status not in ACTIVE_STATUSES:
+        return {"can_join": False, "reason": "completed", "message": "This interview has already been completed."}
+
+    slot_iso = metadata.get("slot_iso")
+    if not slot_iso:
+        return {"can_join": True, "reason": "open", "opens_at": None, "closes_at": None}
+
+    try:
+        slot = parse_slot(slot_iso)
+    except Exception:
+        return {"can_join": True, "reason": "open", "opens_at": None, "closes_at": None}
+
+    duration = int(metadata.get("duration_minutes") or DEFAULT_DURATION_MINUTES)
+    opens_at = slot - dt.timedelta(minutes=JOIN_EARLY_MINUTES)
+    closes_at = slot + dt.timedelta(minutes=duration + JOIN_LATE_MINUTES)
+    now = _now()
+    base = {"opens_at": opens_at.isoformat(), "closes_at": closes_at.isoformat(), "slot_iso": slot.isoformat()}
+
+    if status == "ACTIVE":
+        return {**base, "can_join": True, "reason": "in_progress"}
+    if now < opens_at:
+        return {**base, "can_join": False, "reason": "too_early",
+                "message": f"The room opens {JOIN_EARLY_MINUTES} minutes before your scheduled time."}
+    if now > closes_at:
+        return {**base, "can_join": False, "reason": "expired",
+                "message": "The window for this interview has passed. Please contact the recruiter to reschedule."}
+    return {**base, "can_join": True, "reason": "open"}
+
+
+# ── email rendering ──────────────────────────────────────────────────────────
+
+def render_interview_invite_email(
+    candidate_name: str,
+    role_title: str,
+    slot_iso: str,
+    room_url: str,
+    timezone_str: str = "UTC",
+    duration_minutes: int = DEFAULT_DURATION_MINUTES,
+    rescheduled: bool = False,
+) -> tuple[str, str, str]:
+    """Return (subject, html_body, plain_text) for an interview invitation."""
+    formatted_date, formatted_time = format_slot(slot_iso, timezone_str)
+    verb = "Rescheduled" if rescheduled else "Invitation"
+    subject = f"Interview {verb}: {role_title} — {formatted_date}"
+
+    intro = (
+        f"Your interview for the {role_title} position has been rescheduled. The new details are below."
+        if rescheduled else
+        f"Thank you for your interest in the {role_title} position. We'd like to invite you to an interview."
+    )
+
+    plain_text = f"""Hi {candidate_name},
+
+{intro}
+
+Interview details
+- Role: {role_title}
+- Date: {formatted_date}
+- Time: {formatted_time}
+- Duration: about {duration_minutes} minutes
+- Format: AI-led voice interview (you answer out loud)
+- Join link: {room_url}
+
+How to join
+1. Open the link on a laptop or desktop using Chrome or Edge. The room opens {JOIN_EARLY_MINUTES} minutes before your start time.
+2. Allow microphone access when your browser asks.
+3. Find a quiet place with a stable internet connection.
+4. Once you join, the interviewer will ask questions out loud. Answer by speaking; your answer is sent after you pause.
+
+The session is recorded and transcribed for evaluation. You'll be asked to confirm consent before it starts.
+
+If you need to reschedule, reply to this email.
+
+Best regards,
+The TalentOps Hiring Team
+"""
+
+    e = html_lib.escape
+    html_body = f"""<!DOCTYPE html>
+<html><body style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;color:#1e293b;line-height:1.6;background:#f8fafc;padding:24px;">
+<div style="max-width:600px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:28px;">
+  <h2 style="margin-top:0;color:#0f172a;">Interview {e(verb.lower())} — {e(role_title)}</h2>
+  <p>Hi {e(candidate_name)},</p>
+  <p>{e(intro)}</p>
+  <div style="background:#f0fdfa;border-left:4px solid #0891b2;padding:16px;border-radius:4px;margin:20px 0;">
+    <p style="margin:4px 0;"><strong>Date:</strong> {e(formatted_date)}</p>
+    <p style="margin:4px 0;"><strong>Time:</strong> {e(formatted_time)}</p>
+    <p style="margin:4px 0;"><strong>Duration:</strong> about {duration_minutes} minutes</p>
+    <p style="margin:4px 0;"><strong>Format:</strong> AI-led voice interview</p>
+    <p style="margin:16px 0 0;"><a href="{e(room_url)}" style="display:inline-block;background:#0891b2;color:#fff;text-decoration:none;padding:12px 22px;border-radius:6px;font-weight:600;">Join interview room</a></p>
+    <p style="margin:8px 0 0;font-size:13px;color:#64748b;">{e(room_url)}</p>
+  </div>
+  <h4 style="margin-bottom:4px;">Before you join</h4>
+  <ul style="margin-top:4px;">
+    <li>Use Chrome or Edge on a laptop or desktop. The room opens {JOIN_EARLY_MINUTES} minutes early.</li>
+    <li>Allow microphone access when prompted.</li>
+    <li>Find a quiet place with a stable connection.</li>
+    <li>The interviewer speaks each question; answer out loud and pause when you're done.</li>
+  </ul>
+  <p style="font-size:13px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:14px;margin-top:24px;">
+    The session is recorded and transcribed for evaluation; you'll confirm consent before it starts.
+    To reschedule, reply to this email.<br><br>— The TalentOps Hiring Team
+  </p>
+</div></body></html>"""
+    return subject, html_body, plain_text
+
+
+def render_cancellation_email(candidate_name: str, role_title: str, slot_iso: str, tz_name: str) -> tuple[str, str]:
+    formatted_date, formatted_time = format_slot(slot_iso, tz_name) if slot_iso else ("", "")
+    when = f" on {formatted_date} at {formatted_time}" if formatted_date else ""
+    subject = f"Interview cancelled: {role_title}"
+    body = (
+        f"Hi {candidate_name},\n\n"
+        f"Your interview for the {role_title} position{when} has been cancelled. "
+        f"The previous interview link will no longer work.\n\n"
+        f"The recruiter will reach out if there are next steps.\n\n"
+        f"Best regards,\nThe TalentOps Hiring Team\n"
+    )
+    return subject, body
+
+
+# ── lookups ──────────────────────────────────────────────────────────────────
+
+async def _get_candidate(candidate_id: str) -> dict[str, Any]:
+    rows = await db.query("candidates", id=candidate_id)
+    if not rows:
+        raise LookupError(f"Candidate not found: {candidate_id}")
+    return rows[0]
+
+
+async def _ensure_role(role_title: str, job_description: str) -> str:
+    """Return a role id for this title, creating the `roles` row if needed (FK for interviews)."""
+    slug = hashlib.sha1(role_title.strip().lower().encode()).hexdigest()[:10]
+    role_id = f"role-{slug}"
+    try:
+        if not await db.query("roles", id=role_id):
+            await db.insert("roles", {
+                "id": role_id,
+                "jd": job_description or role_title,
+                "frozen": True,
+                "difficulty_level": "L2",
+                "rubric": {"standard": role_title, "difficulty_level": "L2", "competencies": []},
+            })
+    except Exception as exc:
+        logger.warning("Could not ensure role row %s: %s", role_id, exc)
+    return role_id
+
+
+async def _send_invite_for_room(room_meta: dict[str, Any], room_url: str, rescheduled: bool = False) -> dict[str, Any]:
+    subject, html_body, plain = render_interview_invite_email(
+        candidate_name=room_meta.get("candidate_name") or "Candidate",
+        role_title=room_meta.get("role_title") or "Open Position",
+        slot_iso=room_meta.get("slot_iso") or "",
+        room_url=room_url,
+        timezone_str=room_meta.get("timezone") or "UTC",
+        duration_minutes=int(room_meta.get("duration_minutes") or DEFAULT_DURATION_MINUTES),
+        rescheduled=rescheduled,
+    )
+    return await send_email(to=room_meta["candidate_email"], subject=subject, body=plain, html=html_body)
+
+
+def _normalize_slot(raw: Any) -> str | None:
+    if not raw:
+        return None
+    try:
+        return parse_slot(str(raw)).isoformat()
+    except Exception:
+        return None
+
+
+def _display_status(row: dict[str, Any], meta: dict[str, Any], window: dict[str, Any]) -> str:
+    """HR-facing status. Adds CANCELLED / MISSED / INTERRUPTED to the DB states."""
+    status = row.get("status") or "SCHEDULED"
+    if meta.get("cancelled"):
+        return "CANCELLED"
+    if status in ("SCHEDULED", "WAITING") and window.get("reason") == "expired":
+        return "MISSED"
+    if status == "ACTIVE":
+        from app.rooms.interview_engine import is_stale
+        session = meta.get("session") or {}
+        if not session or is_stale(session):
+            return "INTERRUPTED"
+    return status
+
+
+def _room_to_dict(row: dict[str, Any], candidate: dict[str, Any] | None = None) -> dict[str, Any]:
+    meta = dict(row.get("metadata") or {})
+    status = row.get("status") or "SCHEDULED"
+    slot_iso = _normalize_slot(meta.get("slot_iso"))
+    if meta.get("slot_iso") and not slot_iso:
+        meta.pop("slot_iso")          # legacy free-text slot: treat as unscheduled
+    window = join_window(meta, status)
+    return {
+        "room_id": str(row.get("room_id")),
+        "room_url": row.get("room_url"),
+        "interview_id": row.get("interview_id"),
+        "candidate_id": row.get("candidate_id"),
+        "candidate_name": meta.get("candidate_name") or (candidate or {}).get("name") or row.get("candidate_id"),
+        "candidate_email": meta.get("candidate_email") or (candidate or {}).get("email"),
+        "role_title": meta.get("role_title") or meta.get("role_id") or "—",
+        "slot_iso": slot_iso,
+        "timezone": meta.get("timezone") or "UTC",
+        "duration_minutes": int(meta.get("duration_minutes") or DEFAULT_DURATION_MINUTES),
+        "status": _display_status(row, meta, window),
+        "invite_status": meta.get("invite_status"),
+        "invite_error": meta.get("invite_error"),
+        "ended_by": meta.get("ended_by"),
+        "evaluation_status": meta.get("evaluation_status"),
+        "questions_answered": meta.get("questions_answered"),
+        "decision": meta.get("decision"),
+        "role_id": meta.get("role_id"),
+        "application_id": meta.get("application_id"),
+        "created_at": row.get("created_at"),
+        "started_at": row.get("started_at"),
+        "ended_at": row.get("ended_at"),
+        "join_window": window,
+    }
+
+
+# ── public API ───────────────────────────────────────────────────────────────
+
+async def schedule_interview(
+    candidate_id: str,
+    slot_iso: str,
+    duration_minutes: int = DEFAULT_DURATION_MINUTES,
+    timezone_str: str = "UTC",
+    role_title: str = "",
+    job_description: str = "",
+    run_id: str | None = None,
+    send_invite: bool = True,
+    application_id: str | None = None,
+) -> dict[str, Any]:
+    """HR schedules an interview: create interview + room, then email the candidate."""
+    candidate = await _get_candidate(candidate_id)
+    candidate_email = (candidate.get("email") or "").strip()
+    if not candidate_email or "@" not in candidate_email:
+        raise ValueError(f"Candidate {candidate.get('name') or candidate_id} has no valid email address on file.")
+
+    slot = parse_slot(slot_iso)
+    if slot < _now() - dt.timedelta(minutes=5):
+        raise ValueError("The interview time must be in the future.")
+    duration_minutes = max(5, min(int(duration_minutes or DEFAULT_DURATION_MINUTES), 180))
+
+    # Role / rubric context: explicit values win, then the pipeline run's rubric.
+    if run_id and not (role_title and job_description):
+        try:
+            rubric_rows = await db.query("rubrics", run_id=run_id)
+            if rubric_rows:
+                role_title = role_title or rubric_rows[0].get("role_title") or ""
+                job_description = job_description or rubric_rows[0].get("standard") or ""
+        except Exception as exc:
+            logger.warning("Could not load rubric for run %s: %s", run_id, exc)
+    role_title = (role_title or "Open Position").strip()
+    job_description = (job_description or role_title).strip()
+    role_id = await _ensure_role(role_title, job_description)
+    run_id = run_id or f"run-hr-{uuid.uuid4().hex[:8]}"
+
+    interview_id = f"iv-{uuid.uuid4().hex[:12]}"
+    try:
+        await db.insert("interviews", {
+            "id": interview_id, "candidate_id": candidate_id, "role_id": role_id, "transcript": [],
+        })
+    except Exception as exc:
+        logger.warning("Could not create interviews row %s: %s", interview_id, exc)
+
+    metadata = {
+        "role_id": role_id,
+        "role_title": role_title,
+        "job_description": job_description,
+        "run_id": run_id,
+        "slot_iso": slot.isoformat(),
+        "timezone": timezone_str or "UTC",
+        "duration_minutes": duration_minutes,
+        "candidate_name": candidate.get("name") or "Candidate",
+        "candidate_email": candidate_email,
+        "scheduled_by": "hr",
+        "scheduled_at": _now().isoformat(),
+    }
+    if application_id:
+        metadata["application_id"] = application_id
+
+    from app.rooms.room_manager import room_manager
+    room = await room_manager.create_room(
+        candidate_id=candidate_id, interview_id=interview_id, run_id=run_id, metadata=metadata,
+    )
+
+    email_record: dict[str, Any] = {"status": "skipped"}
+    if send_invite:
+        email_record = await _send_invite_for_room(metadata, room.room_url)
+    await room_manager.update_metadata(room.room_id, {
+        "invite_status": email_record.get("status"),
+        "invite_error": email_record.get("error", ""),
+    })
+
+    log_event(run_id=run_id, source="interview_scheduler", event_type="interview_scheduled", payload={
+        "candidate_id": candidate_id, "room_id": room.room_id, "slot_iso": metadata["slot_iso"],
+        "invite_status": email_record.get("status"),
+    })
+
+    row = {
+        "room_id": room.room_id, "room_url": room.room_url, "interview_id": interview_id,
+        "candidate_id": candidate_id, "status": room.status.value,
+        "metadata": {**metadata, "invite_status": email_record.get("status"), "invite_error": email_record.get("error", "")},
+    }
+    return {"status": "scheduled", "interview": _room_to_dict(row, candidate), "email": email_record}
+
+
+async def list_scheduled_interviews() -> list[dict[str, Any]]:
+    import asyncio
+    rows, cand_rows, scorecard_rows = await asyncio.gather(
+        db.select("interview_rooms"),
+        db.select("candidates", "id,name,email"),
+        db.select("scorecards", "interview_id,created_at,final_recommendation"),
+    )
+    candidates = {c.get("id"): c for c in cand_rows}
+    # Interviews abandoned mid-way (tab closed, network lost) are wrapped up here so they reach review.
+    from app.rooms.interview_engine import expire_if_stale, is_stale
+    for r in rows:
+        if r.get("status") == "ACTIVE" and is_stale((r.get("metadata") or {}).get("session") or {}):
+            try:
+                await expire_if_stale(r)
+            except Exception as exc:
+                logger.warning("Could not end abandoned interview %s: %s", r.get("room_id"), exc)
+    items = [_room_to_dict(r, candidates.get(r.get("candidate_id"))) for r in rows if not str(r.get("interview_id", "")).startswith("debrief")]
+
+    # Attach the AI recommendation for completed interviews (one scorecards query)
+    try:
+        scorecards: dict[str, dict[str, Any]] = {}
+        for sc in scorecard_rows:
+            key = sc.get("interview_id")
+            if key and (key not in scorecards or str(sc.get("created_at") or "") > str(scorecards[key].get("created_at") or "")):
+                scorecards[key] = sc
+        for item in items:
+            sc = scorecards.get(item["interview_id"]) or scorecards.get(item["room_id"])
+            rec = (sc or {}).get("final_recommendation") or {}
+            item["ai_recommendation"] = rec.get("hiring_recommendation")
+            score = rec.get("overall_suitability_score")
+            item["ai_score"] = round(float(score)) if isinstance(score, (int, float)) or (isinstance(score, str) and score.replace(".", "", 1).isdigit()) else None
+    except Exception as exc:
+        logger.warning("Could not attach scorecards to interview list: %s", exc)
+
+    items.sort(key=lambda i: i.get("slot_iso") or i.get("created_at") or "", reverse=True)
+    return items
+
+
+async def _load_room_row(room_id: str) -> dict[str, Any]:
+    rows = await db.query("interview_rooms", room_id=room_id)
+    if not rows:
+        raise LookupError(f"Interview room not found: {room_id}")
+    return rows[0]
+
+
+async def reschedule_interview(room_id: str, slot_iso: str, duration_minutes: int | None = None,
+                               timezone_str: str | None = None, notify: bool = True) -> dict[str, Any]:
+    row = await _load_room_row(room_id)
+    meta = dict(row.get("metadata") or {})
+    if meta.get("cancelled") or row.get("status") not in ("SCHEDULED", "WAITING"):
+        raise ValueError("Only upcoming interviews that haven't started can be rescheduled.")
+    slot = parse_slot(slot_iso)
+    if slot < _now() - dt.timedelta(minutes=5):
+        raise ValueError("The new interview time must be in the future.")
+
+    patch: dict[str, Any] = {"slot_iso": slot.isoformat(), "rescheduled_at": _now().isoformat()}
+    if duration_minutes:
+        patch["duration_minutes"] = max(5, min(int(duration_minutes), 180))
+    if timezone_str:
+        patch["timezone"] = timezone_str
+    meta.update(patch)
+
+    email_record: dict[str, Any] = {"status": "skipped"}
+    if notify and meta.get("candidate_email"):
+        email_record = await _send_invite_for_room(meta, row["room_url"], rescheduled=True)
+        patch["invite_status"] = email_record.get("status")
+        patch["invite_error"] = email_record.get("error", "")
+
+    from app.rooms.room_manager import room_manager
+    await room_manager.update_metadata(room_id, patch)
+    row["metadata"] = {**meta, **patch}
+    return {"status": "rescheduled", "interview": _room_to_dict(row), "email": email_record}
+
+
+async def cancel_interview(room_id: str, notify: bool = True) -> dict[str, Any]:
+    row = await _load_room_row(room_id)
+    meta = dict(row.get("metadata") or {})
+    if meta.get("cancelled"):
+        return {"status": "cancelled", "interview": _room_to_dict(row), "email": {"status": "skipped"}}
+    if row.get("status") == "ACTIVE":
+        raise ValueError("This interview is in progress and can't be cancelled. End it instead.")
+    if row.get("status") not in ("SCHEDULED", "WAITING"):
+        raise ValueError("This interview has already taken place and can't be cancelled.")
+
+    email_record: dict[str, Any] = {"status": "skipped"}
+    if notify and meta.get("candidate_email"):
+        subject, body = render_cancellation_email(
+            meta.get("candidate_name") or "Candidate", meta.get("role_title") or "Open Position",
+            meta.get("slot_iso") or "", meta.get("timezone") or "UTC",
+        )
+        email_record = await send_email(meta["candidate_email"], subject, body)
+
+    from app.rooms.room_manager import room_manager
+    await room_manager.update_metadata(room_id, {"cancelled": True, "cancelled_at": _now().isoformat()})
+    row["metadata"] = {**meta, "cancelled": True}
+    return {"status": "cancelled", "interview": _room_to_dict(row), "email": email_record}
+
+
+async def resend_invite(room_id: str) -> dict[str, Any]:
+    row = await _load_room_row(room_id)
+    meta = dict(row.get("metadata") or {})
+    if meta.get("cancelled") or row.get("status") not in ACTIVE_STATUSES:
+        raise ValueError("Invites can only be resent for upcoming interviews.")
+    if not meta.get("candidate_email"):
+        raise ValueError("No candidate email on file for this interview.")
+    email_record = await _send_invite_for_room(meta, row["room_url"])
+    from app.rooms.room_manager import room_manager
+    await room_manager.update_metadata(room_id, {
+        "invite_status": email_record.get("status"), "invite_error": email_record.get("error", ""),
+    })
+    row["metadata"] = {**meta, "invite_status": email_record.get("status")}
+    return {"status": "resent", "interview": _room_to_dict(row), "email": email_record}
+
+
+async def public_room_info(room_id: str) -> dict[str, Any]:
+    """Candidate-safe room details for the lobby (no scores, no internal notes)."""
+    row = await _load_room_row(room_id)
+    meta = row.get("metadata") or {}
+    return {
+        "room_id": row["room_id"],
+        "candidate_name": meta.get("candidate_name") or "Candidate",
+        "role_title": meta.get("role_title") or "Interview",
+        "slot_iso": meta.get("slot_iso"),
+        "timezone": meta.get("timezone") or "UTC",
+        "duration_minutes": int(meta.get("duration_minutes") or DEFAULT_DURATION_MINUTES),
+        "status": "CANCELLED" if meta.get("cancelled") else row.get("status"),
+        "join_window": join_window(meta, row.get("status") or "SCHEDULED"),
+    }

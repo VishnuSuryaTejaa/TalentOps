@@ -1,0 +1,825 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Mic, MicOff, PhoneOff, CheckCircle, XCircle, Loader2, Clock, RotateCcw, Keyboard, Send, Volume2, ArrowRight } from 'lucide-react';
+import { BrandMark } from './visuals';
+
+/*
+ * Candidate interview room.
+ *
+ * lobby ─(mic check + consent + room open)→ connecting → live → ended
+ *
+ * Live loop: the interviewer's question is spoken (server TTS audio, or the
+ * browser voice as fallback) → the mic listens → when the candidate pauses
+ * for SILENCE_MS the answer is recorded, transcribed (server Whisper/Deepgram,
+ * or browser speech recognition as fallback) and sent → next question.
+ *
+ * Transport: one short HTTP request per turn (session/start, session/answer,
+ * session/end, session/evaluate). The server keeps the interview state, so a
+ * refresh or a dropped connection simply resumes where the candidate left off.
+ */
+
+const API_BASE = import.meta.env.VITE_API_BASE ?? '';
+
+const SILENCE_MS = 2200;          // pause that ends an answer
+const MIN_SPEECH_MS = 350;        // ignore coughs / clicks
+const MAX_ANSWER_MS = 3 * 60 * 1000;
+const NUDGE_AFTER_MS = 4 * 60 * 1000;     // no speech for this long → "are you still there?"
+const GIVE_UP_AFTER_MS = 5 * 60 * 1000;   // …and then the interview ends
+const POLL_MS = 20000;                    // notice if HR ends the interview
+
+const STAGE = { LOADING: 'loading', LOBBY: 'lobby', CONNECTING: 'connecting', LIVE: 'live', ENDED: 'ended', BLOCKED: 'blocked' };
+
+function pickRecorderMime() {
+  if (typeof MediaRecorder === 'undefined') return null;
+  const options = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+  return options.find(t => MediaRecorder.isTypeSupported?.(t)) || '';
+}
+
+function formatClock(totalSeconds) {
+  const s = Math.max(0, Math.floor(totalSeconds || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = String(s % 60).padStart(2, '0');
+  if (h >= 24) return `${Math.floor(h / 24)}d ${h % 24}h`;
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+}
+
+function formatSlot(iso) {
+  if (!iso) return '';
+  return new Date(iso).toLocaleString(undefined, { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+}
+
+export default function InterviewRoom({ roomId }) {
+  const [stage, setStage] = useState(STAGE.LOADING);
+  const [room, setRoom] = useState(null);
+  const [blockedMsg, setBlockedMsg] = useState('');
+  const [speechCfg, setSpeechCfg] = useState({ server_stt: false });
+
+  // lobby
+  const [micState, setMicState] = useState('idle'); // idle | requesting | ready | denied
+  const [micLevel, setMicLevel] = useState(0);
+  const [consent, setConsent] = useState(false);
+  const [now, setNow] = useState(Date.now());
+
+  // live
+  const [transcript, setTranscript] = useState([]);
+  const [agentState, setAgentState] = useState('idle'); // speaking | thinking | listening | processing | idle
+  const [liveCaption, setLiveCaption] = useState('');
+  const [notice, setNotice] = useState('');
+  const [muted, setMuted] = useState(false);
+  const [typing, setTyping] = useState(false);
+  const [typedAnswer, setTypedAnswer] = useState('');
+  const [progress, setProgress] = useState({ q: 0, max: 0 });
+  const [remaining, setRemaining] = useState(null);
+  const [connectionLost, setConnectionLost] = useState(false);
+  const [endInfo, setEndInfo] = useState(null);
+
+  const streamRef = useRef(null);
+  const audioCtxRef = useRef(null);
+  const analyserRef = useRef(null);
+  const meterRafRef = useRef(null);
+  const audioElRef = useRef(null);
+  const recorderRef = useRef(null);
+  const recognitionRef = useRef(null);
+  const listenTokenRef = useRef(0);
+  const vadTimerRef = useRef(null);
+  const submitRef = useRef(null);       // finishes the current answer early
+  const awaitingRef = useRef(false);
+  const mutedRef = useRef(false);
+  const stageRef = useRef(STAGE.LOADING);
+  const endingRef = useRef(false);
+  const speechCfgRef = useRef(speechCfg);
+  const transcriptEndRef = useRef(null);
+  const turnRef = useRef(1);                 // the question number the server is waiting on
+  const lastQuestionRef = useRef(null);      // {text, audio_b64?, audio_mime?} for "Repeat"
+  const busyRef = useRef(false);             // an answer is being sent
+  const applyStateRef = useRef(null);
+  const endForRef = useRef(null);
+
+  useEffect(() => { stageRef.current = stage; }, [stage]);
+  useEffect(() => { mutedRef.current = muted; }, [muted]);
+  useEffect(() => { speechCfgRef.current = speechCfg; }, [speechCfg]);
+  useEffect(() => { transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [transcript, liveCaption]);
+
+  const SpeechRecognitionCtor = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
+  const recorderMime = pickRecorderMime();
+  const canUseServerStt = speechCfg.server_stt && recorderMime !== null;
+  const voiceSupported = canUseServerStt || Boolean(SpeechRecognitionCtor);
+
+  /* ── room info + join window ───────────────────────────────────────── */
+  const loadRoom = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/rooms/${roomId}/public`);
+      if (res.status === 404) { setBlockedMsg('This interview link is not valid. Please check the link in your invitation email.'); setStage(STAGE.BLOCKED); return; }
+      const data = await res.json();
+      setRoom(data);
+      const reason = data.join_window?.reason;
+      if (['cancelled', 'completed', 'expired'].includes(reason)) {
+        setBlockedMsg(data.join_window.message);
+        setStage(s => (s === STAGE.LIVE || s === STAGE.ENDED ? s : STAGE.BLOCKED));
+      } else {
+        setStage(s => (s === STAGE.LOADING ? STAGE.LOBBY : s));
+      }
+    } catch {
+      setBlockedMsg("We couldn't reach the interview server. Check your connection and refresh the page.");
+      setStage(s => (s === STAGE.LOADING ? STAGE.BLOCKED : s));
+    }
+  }, [roomId]);
+
+  useEffect(() => {
+    loadRoom();
+    fetch(`${API_BASE}/api/speech/config`).then(r => r.json()).then(setSpeechCfg).catch(() => {});
+  }, [loadRoom]);
+
+  // Lobby: tick the countdown and re-check the join window
+  useEffect(() => {
+    if (stage !== STAGE.LOBBY) return undefined;
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    const poll = setInterval(loadRoom, 30000);
+    return () => { clearInterval(tick); clearInterval(poll); };
+  }, [stage, loadRoom]);
+
+  // Live: local countdown between server updates
+  useEffect(() => {
+    if (stage !== STAGE.LIVE || remaining == null) return undefined;
+    const t = setInterval(() => setRemaining(r => (r == null ? r : Math.max(0, r - 1))), 1000);
+    return () => clearInterval(t);
+  }, [stage, remaining == null]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* ── microphone ────────────────────────────────────────────────────── */
+  const readLevel = useCallback(() => {
+    const analyser = analyserRef.current;
+    if (!analyser) return 0;
+    const buf = new Float32Array(analyser.fftSize);
+    analyser.getFloatTimeDomainData(buf);
+    let sum = 0;
+    for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+    return Math.sqrt(sum / buf.length);
+  }, []);
+
+  const startMeter = useCallback(() => {
+    cancelAnimationFrame(meterRafRef.current);
+    let last = -1;
+    const loop = () => {
+      const level = Math.min(1, readLevel() * 8);
+      // Only re-render on visible changes (keeps the live room light)
+      if (Math.abs(level - last) > 0.02) { last = level; setMicLevel(level); }
+      meterRafRef.current = requestAnimationFrame(loop);
+    };
+    loop();
+  }, [readLevel]);
+
+  const requestMic = useCallback(async () => {
+    setMicState('requesting');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      streamRef.current = stream;
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      const ctx = new Ctx();
+      await ctx.resume();
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 1024;
+      ctx.createMediaStreamSource(stream).connect(analyser);
+      audioCtxRef.current = ctx;
+      analyserRef.current = analyser;
+      setMicState('ready');
+      startMeter();
+    } catch (err) {
+      console.warn('Microphone access failed:', err);
+      setMicState('denied');
+    }
+  }, [startMeter]);
+
+  useEffect(() => () => {
+    cancelAnimationFrame(meterRafRef.current);
+    streamRef.current?.getTracks().forEach(t => t.stop());
+    audioCtxRef.current?.close().catch(() => {});
+    window.speechSynthesis?.cancel();
+  }, []);
+
+  /* ── speaking (TTS) ────────────────────────────────────────────────── */
+  const speakWithBrowser = useCallback((text) => new Promise(resolve => {
+    const synth = window.speechSynthesis;
+    if (!synth || !text) { resolve(); return; }
+    synth.cancel();
+    const voices = synth.getVoices().filter(v => v.lang?.startsWith('en'));
+    // Neural voices ("Natural", "Premium", "Enhanced") sound far more human than the compact defaults.
+    const score = (v) => (/natural|neural/i.test(v.name) ? 40 : 0) + (/premium/i.test(v.name) ? 35 : 0)
+      + (/enhanced/i.test(v.name) ? 25 : 0) + (/^Google/.test(v.name) ? 15 : 0)
+      + (/Ava|Zoe|Aria|Jenny|Samantha|Evan|Isha/i.test(v.name) ? 5 : 0) + (v.localService ? 0 : 2);
+    const voice = voices.sort((a, b) => score(b) - score(a))[0];
+    // Chrome cuts off long utterances, so speak sentence by sentence.
+    const parts = text.match(/[^.!?]+[.!?]*/g) || [text];
+    let done = false;
+    const finish = () => { if (!done) { done = true; clearTimeout(guard); resolve(); } };
+    const guard = setTimeout(finish, 4000 + text.split(/\s+/).length * 500);
+    parts.forEach((part, i) => {
+      const u = new SpeechSynthesisUtterance(part.trim());
+      if (voice) u.voice = voice;
+      u.rate = 0.96;
+      u.pitch = 1.0;
+      if (i === parts.length - 1) { u.onend = finish; u.onerror = finish; }
+      synth.speak(u);
+    });
+  }), []);
+
+  const playInterviewer = useCallback((turn) => new Promise(resolve => {
+    const el = audioElRef.current;
+    if (turn.audio_b64 && el) {
+      let settled = false;
+      const done = () => { if (!settled) { settled = true; resolve(); } };
+      el.onended = done;
+      el.onerror = () => { if (!settled) { settled = true; speakWithBrowser(turn.text).then(resolve); } };
+      el.src = `data:${turn.audio_mime || 'audio/wav'};base64,${turn.audio_b64}`;
+      el.play().catch(() => { if (!settled) { settled = true; speakWithBrowser(turn.text).then(resolve); } });
+    } else {
+      speakWithBrowser(turn.text).then(resolve);
+    }
+  }), [speakWithBrowser]);
+
+  const stopSpeaking = useCallback(() => {
+    window.speechSynthesis?.cancel();
+    const el = audioElRef.current;
+    if (el) { el.pause(); el.onended?.(); }
+  }, []);
+
+  /* ── listening (STT) ───────────────────────────────────────────────── */
+  const stopListening = useCallback(() => {
+    listenTokenRef.current += 1;
+    clearInterval(vadTimerRef.current);
+    submitRef.current = null;
+    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+      recorderRef.current.onstop = null;
+      try { recorderRef.current.stop(); } catch { /* ignore */ }
+    }
+    recorderRef.current = null;
+    if (recognitionRef.current) {
+      recognitionRef.current.onend = null;
+      try { recognitionRef.current.abort(); } catch { /* ignore */ }
+      recognitionRef.current = null;
+    }
+  }, []);
+
+  /** POST to the interview session API, retrying network errors and server hiccups. */
+  const roomPost = useCallback(async (action, body = {}, { retries = 3 } = {}) => {
+    let lastErr = null;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        const res = await fetch(`${API_BASE}/api/rooms/${roomId}/session/${action}`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) { setConnectionLost(false); return data; }
+        const detail = data?.detail || {};
+        const err = new Error(detail.message || (typeof detail === 'string' ? detail : `Request failed (${res.status})`));
+        err.status = res.status; err.reason = detail.reason;
+        // Retry only server errors and "still processing your last answer"; other errors are final.
+        if (res.status < 500 && err.reason !== 'processing') throw err;
+        lastErr = err;
+      } catch (e) {
+        if (e.status && e.status < 500 && e.reason !== 'processing') throw e;
+        lastErr = e;
+      }
+      if (attempt < retries) {
+        setConnectionLost(true);
+        await new Promise(r => setTimeout(r, Math.min(1500 * 2 ** attempt, 10000)));
+      }
+    }
+    throw lastErr;
+  }, [roomId]);
+
+  const submitAnswer = useCallback((text) => {
+    const answer = (text || '').trim();
+    if (!answer || busyRef.current) return false;
+    busyRef.current = true;
+    awaitingRef.current = false;
+    setLiveCaption('');
+    setNotice('');
+    setAgentState('thinking');
+    setTranscript(prev => [...prev, { speaker: 'candidate', text: answer }]);
+    roomPost('answer', { turn: turnRef.current, text: answer }, { retries: 4 })
+      .then(data => applyStateRef.current?.(data))
+      .catch(async (err) => {
+        if (err.status === 409 && err.reason === 'bad_turn') {
+          // Out of sync (e.g. answered from another tab): reload the server's state.
+          try { applyStateRef.current?.(await roomPost('start', { consented: true })); return; } catch { /* fall through */ }
+        }
+        setBlockedMsg('We lost the connection while sending your answer. Refresh this page to continue — your progress is saved.');
+        setStage(STAGE.BLOCKED);
+      })
+      .finally(() => { busyRef.current = false; });
+    return true;
+  }, [roomPost]);
+
+  const startListening = useCallback(() => {
+    stopListening();
+    if (!awaitingRef.current || mutedRef.current || stageRef.current !== STAGE.LIVE) return;
+    const token = listenTokenRef.current;
+    const stream = streamRef.current;
+    setAgentState('listening');
+    setLiveCaption('');
+
+    // Browser recognition: live captions (and the transcript itself when there is no server STT)
+    let browserText = '';
+    let lastResultAt = 0;
+    if (SpeechRecognitionCtor) {
+      try {
+        const rec = new SpeechRecognitionCtor();
+        rec.continuous = true;
+        rec.interimResults = true;
+        rec.lang = 'en-US';
+        rec.onresult = (event) => {
+          let finalText = '';
+          let interim = '';
+          for (let i = 0; i < event.results.length; i++) {
+            const r = event.results[i];
+            if (r.isFinal) finalText += `${r[0].transcript} `; else interim += r[0].transcript;
+          }
+          browserText = finalText.trim();
+          lastResultAt = Date.now();
+          if (listenTokenRef.current === token) setLiveCaption(`${finalText}${interim}`.trim());
+        };
+        rec.onerror = (e) => { if (e.error === 'not-allowed') console.warn('Speech recognition blocked'); };
+        rec.onend = () => { if (listenTokenRef.current === token) { try { rec.start(); } catch { /* ignore */ } } };
+        rec.start();
+        recognitionRef.current = rec;
+      } catch (e) { console.warn('SpeechRecognition unavailable:', e); }
+    }
+
+    const useServer = speechCfgRef.current.server_stt && recorderMime !== null && stream;
+    let chunks = [];
+    let recorder = null;
+    if (useServer) {
+      try {
+        recorder = recorderMime ? new MediaRecorder(stream, { mimeType: recorderMime }) : new MediaRecorder(stream);
+        recorder.ondataavailable = e => { if (e.data?.size) chunks.push(e.data); };
+        recorder.start(250);
+        recorderRef.current = recorder;
+      } catch (e) {
+        console.warn('MediaRecorder failed, using browser STT only:', e);
+        recorder = null;
+      }
+    }
+
+    // Voice-activity detection: the answer ends after SILENCE_MS of quiet
+    const startedAt = Date.now();
+    let speechMs = 0;
+    let lastVoiceAt = 0;
+    let noiseFloor = 0.01;
+    let finished = false;
+    let nudged = false;
+
+    const finish = async () => {
+      if (finished || listenTokenRef.current !== token) return;
+      finished = true;
+      clearInterval(vadTimerRef.current);
+      if (recognitionRef.current) { recognitionRef.current.onend = null; try { recognitionRef.current.stop(); } catch { /* ignore */ } }
+
+      if (!recorder) {
+        // Browser-only STT: give the recognizer a moment to finalize
+        await new Promise(r => setTimeout(r, 400));
+        if (listenTokenRef.current !== token) return;
+        const text = browserText || '';
+        if (!submitAnswer(text)) {
+          setNotice("Sorry, I didn't catch that. Please answer again.");
+          awaitingRef.current = true;
+          setTimeout(() => startListening(), 600);
+        }
+        return;
+      }
+
+      setAgentState('processing');
+      const blob = await new Promise(resolve => {
+        recorder.onstop = () => resolve(new Blob(chunks, { type: recorder.mimeType || recorderMime || 'audio/webm' }));
+        try { recorder.stop(); } catch { resolve(new Blob(chunks, { type: recorderMime || 'audio/webm' })); }
+      });
+      recorderRef.current = null;
+      if (listenTokenRef.current !== token) return;
+
+      let text = '';
+      try {
+        const res = await fetch(`${API_BASE}/api/speech/transcribe`, {
+          method: 'POST',
+          headers: { 'Content-Type': blob.type || 'audio/webm' },
+          body: blob,
+        });
+        if (res.ok) text = (await res.json()).text || '';
+      } catch (e) { console.warn('Transcription request failed:', e); }
+      if (listenTokenRef.current !== token) return;
+      if (!text) text = browserText; // fall back to the browser's transcript
+      if (!submitAnswer(text)) {
+        setNotice("Sorry, I didn't catch that. Please answer again.");
+        awaitingRef.current = true;
+        setTimeout(() => startListening(), 600);
+      }
+    };
+    submitRef.current = finish;
+
+    clearInterval(vadTimerRef.current);
+    vadTimerRef.current = setInterval(() => {
+      if (listenTokenRef.current !== token) { clearInterval(vadTimerRef.current); return; }
+      const t = Date.now();
+      const level = readLevel();
+      const threshold = Math.max(0.012, noiseFloor * 2.5);
+      if (level > threshold) {
+        speechMs += 50;
+        lastVoiceAt = t;
+      } else {
+        noiseFloor = noiseFloor * 0.97 + level * 0.03;
+      }
+      // browser captions also count as voice activity
+      if (lastResultAt > lastVoiceAt) lastVoiceAt = lastResultAt;
+      const heardSpeech = speechMs >= MIN_SPEECH_MS || browserText.length > 0;
+      if (heardSpeech && lastVoiceAt && t - lastVoiceAt > SILENCE_MS) finish();
+      else if (heardSpeech && t - startedAt > MAX_ANSWER_MS) finish();
+      else if (!heardSpeech && !nudged && t - startedAt > NUDGE_AFTER_MS) {
+        nudged = true;
+        setNotice("Are you still there? Take your time — answer whenever you're ready.");
+      } else if (!heardSpeech && t - startedAt > GIVE_UP_AFTER_MS) {
+        clearInterval(vadTimerRef.current);
+        endForRef.current?.('no_response');
+      }
+    }, 50);
+  }, [SpeechRecognitionCtor, readLevel, recorderMime, stopListening, submitAnswer]);
+
+  /* ── server state ──────────────────────────────────────────────────── */
+  const finishInterview = useCallback(async (data = {}) => {
+    if (endingRef.current) return;
+    endingRef.current = true;
+    awaitingRef.current = false;
+    stopListening();
+    if (data.transcript) setTranscript(data.transcript.map(t => ({ speaker: t.speaker, text: t.text })));
+    setEndInfo({ questions_answered: data.questions_answered, reason: data.reason });
+    if (data.closing?.text) {
+      setAgentState('speaking');
+      await playInterviewer(data.closing);
+    }
+    setStage(STAGE.ENDED);
+    // Score the interview now (keepalive lets it finish even if the tab is closed).
+    fetch(`${API_BASE}/api/rooms/${roomId}/session/evaluate`, { method: 'POST', keepalive: true }).catch(() => {});
+  }, [playInterviewer, roomId, stopListening]);
+
+  const applyState = useCallback(async (data) => {
+    if (!data) return;
+    if (data.status === 'ended') { await finishInterview(data); return; }
+    if (data.status !== 'active') return;
+    setStage(STAGE.LIVE);
+    turnRef.current = data.turn;
+    lastQuestionRef.current = data.question;
+    setTranscript((data.transcript || []).map(t => ({ speaker: t.speaker, text: t.text })));
+    setProgress({ q: data.progress?.q || data.turn, max: data.progress?.max || 0 });
+    if (data.remaining_seconds != null) setRemaining(data.remaining_seconds);
+    if (data.resumed) setNotice('Welcome back — picking up where we left off.');
+    awaitingRef.current = true;
+    stopListening();
+    setAgentState('speaking');
+    await playInterviewer(data.question || {});
+    if (stageRef.current !== STAGE.LIVE || endingRef.current) return;
+    if (!mutedRef.current) startListening(); else setAgentState('idle');
+  }, [finishInterview, playInterviewer, startListening, stopListening]);
+  applyStateRef.current = applyState;
+
+  const endFor = useCallback(async (reason) => {
+    if (endingRef.current) return;
+    stopListening();
+    stopSpeaking();
+    awaitingRef.current = false;
+    setAgentState('thinking');
+    try {
+      await finishInterview(await roomPost('end', { reason }, { retries: 2 }));
+    } catch {
+      endingRef.current = true;
+      setStage(STAGE.ENDED);
+    }
+  }, [finishInterview, roomPost, stopListening, stopSpeaking]);
+  endForRef.current = endFor;
+
+  const agentStateRef = useRef(agentState);
+  useEffect(() => { agentStateRef.current = agentState; }, [agentState]);
+
+  // Time's up on the clock → wrap up.
+  useEffect(() => {
+    if (stage === STAGE.LIVE && remaining === 0 && !busyRef.current) endForRef.current?.('time_up');
+  }, [stage, remaining]);
+
+  // Notice if the hiring team ends the interview while the candidate is still in it.
+  useEffect(() => {
+    if (stage !== STAGE.LIVE) return undefined;
+    const t = setInterval(async () => {
+      try {
+        const res = await fetch(`${API_BASE}/api/rooms/${roomId}/public`);
+        if (!res.ok) return;
+        const info = await res.json();
+        const reason = info.join_window?.reason;
+        if (!endingRef.current && !busyRef.current && (reason === 'completed' || reason === 'cancelled')) {
+          setNotice('The hiring team has ended this interview. Thank you for your time.');
+          finishInterview({ reason: 'ended_by_hiring_team' });
+        }
+      } catch { /* offline: the next answer will retry */ }
+    }, POLL_MS);
+    return () => clearInterval(t);
+  }, [stage, roomId, finishInterview]);
+
+  const handleJoin = async () => {
+    // Unlock audio playback with this click (browser autoplay rules)
+    try {
+      await audioCtxRef.current?.resume();
+      const el = audioElRef.current;
+      if (el) { el.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA='; await el.play().catch(() => {}); }
+      window.speechSynthesis?.getVoices();
+    } catch { /* ignore */ }
+    setStage(STAGE.CONNECTING);
+    try {
+      const data = await roomPost('start', { consented: true, text: 'Yes, I consent to the recorded interview.' }, { retries: 2 });
+      if (data.status === 'ended' && data.reason === 'consent_denied') {
+        setBlockedMsg('Consent is required to take this interview.');
+        setStage(STAGE.BLOCKED);
+        return;
+      }
+      if (data.status === 'ended') { endingRef.current = true; setEndInfo(data); setStage(STAGE.ENDED); return; }
+      await applyState(data);
+    } catch (err) {
+      setBlockedMsg(err.message || "We couldn't start the interview. Check your connection and try again.");
+      if (err.reason === 'too_early') { setStage(STAGE.LOBBY); loadRoom(); } else setStage(STAGE.BLOCKED);
+    }
+  };
+
+  const handleLeave = () => {
+    if (!window.confirm('End the interview now? Your answers so far will be submitted.')) return;
+    endFor('candidate_ended');
+  };
+
+  const repeatQuestion = () => {
+    if (!lastQuestionRef.current || !awaitingRef.current) return;
+    stopListening();
+    setAgentState('speaking');
+    playInterviewer(lastQuestionRef.current).then(() => {
+      if (awaitingRef.current && stageRef.current === STAGE.LIVE && !mutedRef.current) startListening();
+    });
+  };
+
+  const toggleMute = () => {
+    setMuted(m => {
+      const next = !m;
+      mutedRef.current = next;
+      if (next) { stopListening(); setAgentState(s => (s === 'listening' ? 'idle' : s)); }
+      else if (awaitingRef.current && agentStateRef.current !== 'speaking') startListening();
+      return next;
+    });
+  };
+
+  const handleTypedSubmit = (e) => {
+    e.preventDefault();
+    if (!awaitingRef.current) return;
+    stopListening();
+    if (submitAnswer(typedAnswer)) { setTypedAnswer(''); setTyping(false); }
+  };
+
+  /* ── render helpers ────────────────────────────────────────────────── */
+  const jw = room?.join_window || {};
+  const opensAt = jw.opens_at ? new Date(jw.opens_at).getTime() : null;
+  const tooEarly = jw.reason === 'too_early' && opensAt && opensAt > now;
+  const canJoin = (jw.can_join || (jw.reason === 'too_early' && opensAt && opensAt <= now)) && consent && micState === 'ready' && voiceSupported;
+
+  const STATUS_COPY = {
+    speaking: { label: 'Interviewer is speaking…', color: 'text-sky-600' },
+    thinking: { label: 'Interviewer is thinking…', color: 'text-slate-500' },
+    listening: { label: muted ? 'Microphone muted' : 'Listening — answer out loud, then pause', color: 'text-brand-600' },
+    processing: { label: 'Got it — transcribing your answer…', color: 'text-slate-500' },
+    idle: { label: muted ? 'Microphone muted' : '', color: 'text-slate-500' },
+  };
+  const status = STATUS_COPY[agentState] || STATUS_COPY.idle;
+
+  const lastQuestion = [...transcript].reverse().find(t => t.speaker === 'interviewer')?.text || '';
+  const answered = transcript.filter(t => t.speaker === 'candidate').length;
+  const firstName = room?.candidate_name?.split(' ')[0] || 'there';
+
+  return (
+    <div className="relative min-h-screen bg-ink text-cream flex flex-col overflow-hidden grain">
+      <div className="absolute inset-0 bg-grid-ink pointer-events-none" />
+      <audio ref={audioElRef} className="hidden" />
+
+      <header className="relative z-10 flex items-center justify-between gap-3 px-4 sm:px-8 h-16 border-b border-white/[0.07]">
+        <div className="flex items-center gap-3 min-w-0">
+          <BrandMark size={26} />
+          <span className="font-display text-[15px] font-medium">TalentOps</span>
+          {room?.role_title && <span className="hidden sm:inline font-mono text-[10px] uppercase tracking-[0.14em] text-cream/40 truncate">/ Interview / {room.role_title}</span>}
+        </div>
+        {stage === STAGE.LIVE ? (
+          <div className="flex items-center gap-3 sm:gap-5">
+            {progress.max > 0 && (
+              <div className="hidden md:flex items-center gap-3">
+                <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-cream/45">Q {String(Math.max(progress.q, 1)).padStart(2, '0')} / {String(progress.max).padStart(2, '0')}</span>
+                <span className="flex gap-1">{Array.from({ length: progress.max }, (_, i) => <span key={i} className={`h-1 w-5 ${i < Math.max(progress.q, 1) ? 'bg-brand-500' : 'bg-white/12'}`} />)}</span>
+              </div>
+            )}
+            {remaining != null && <span className="font-mono text-[12px] tabular-nums text-cream/80 flex items-center gap-1.5"><Clock size={12} className="text-cream/40" />{formatClock(remaining)}</span>}
+            <button type="button" onClick={handleLeave} className="h-8 px-3 inline-flex items-center gap-1.5 border border-rose-400/40 text-rose-300 hover:bg-rose-500 hover:text-white hover:border-rose-500 font-mono text-[10.5px] uppercase tracking-[0.12em] transition-colors">
+              <PhoneOff size={13} /> End
+            </button>
+          </div>
+        ) : <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-cream/35">Secure room · {roomId.slice(0, 8)}</span>}
+      </header>
+
+      <main className="relative z-10 flex-1 flex flex-col">
+        {stage === STAGE.LOADING && <div className="m-auto flex items-center gap-3"><span className="flex gap-1">{[0, 1, 2].map(i => <span key={i} className="w-1.5 h-1.5 bg-cream animate-blink" style={{ animationDelay: `${i * 0.2}s` }} />)}</span><span className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-cream/50">Opening your room</span></div>}
+
+        {stage === STAGE.BLOCKED && (
+          <div className="m-auto max-w-md w-full px-6 text-center animate-fade-up">
+            <XCircle size={36} strokeWidth={1.5} className="mx-auto text-rose-400" />
+            <p className="mt-6 font-mono text-[10.5px] uppercase tracking-[0.14em] text-cream/40">Room unavailable</p>
+            <h1 className="display text-[36px] mt-3">We can't open this interview.</h1>
+            <p className="mt-4 text-[14px] text-cream/60">{blockedMsg}</p>
+          </div>
+        )}
+
+        {stage === STAGE.LOBBY && room && (
+          <div className="flex-1 grid lg:grid-cols-[1.1fr_1fr] max-w-[1320px] w-full mx-auto">
+            <section className="px-6 sm:px-10 py-12 lg:py-20 flex flex-col justify-between gap-12 lg:border-r border-white/[0.07]">
+              <div className="animate-fade-up">
+                <p className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-signal-300">(01) Interview room / Lobby</p>
+                <h1 className="display text-[44px] sm:text-[64px] mt-6">Hi {firstName}.<br /><span className="text-cream/35">Ready when you are.</span></h1>
+                <p className="mt-6 max-w-md text-[15px] leading-relaxed text-cream/60">This is a spoken interview for the <span className="text-cream">{room.role_title}</span> role. An AI interviewer asks each question out loud and you answer by speaking. Take your time; there are no trick questions.</p>
+              </div>
+              <dl className="grid grid-cols-2 sm:grid-cols-3 border-t border-white/[0.08] animate-fade-up" style={{ animationDelay: '100ms' }}>
+                {[['When', room.slot_iso ? formatSlot(room.slot_iso) : 'Any time'], ['Length', `About ${room.duration_minutes} min`], ['Format', 'Voice, in browser']].map(([k, v], i) => (
+                  <div key={k} className="pt-4 pr-4 pb-2">
+                    <dt className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-cream/40">{String(i + 1).padStart(2, '0')} {k}</dt>
+                    <dd className="mt-1.5 text-[13.5px] text-cream/85">{v}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+
+            <section className="px-6 sm:px-10 py-12 lg:py-20 flex flex-col gap-8 animate-fade-up" style={{ animationDelay: '160ms' }}>
+              {tooEarly && (
+                <div className="border border-signal-400/30 bg-signal-500/[0.06] px-5 py-4 flex items-end justify-between gap-4">
+                  <div>
+                    <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-signal-300">Room opens in</p>
+                    <p className="font-mono text-[36px] tabular-nums leading-none mt-2">{formatClock((opensAt - now) / 1000)}</p>
+                  </div>
+                  <p className="text-[12px] text-cream/50 max-w-[180px] text-right">Check your microphone while you wait.</p>
+                </div>
+              )}
+
+              <div>
+                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-cream/45 flex items-center justify-between">
+                  <span>01 / Microphone check</span>
+                  {micState === 'ready' && <span className="text-emerald-400 flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />Ready</span>}
+                </p>
+                {micState !== 'ready' ? (
+                  <button type="button" onClick={requestMic} disabled={micState === 'requesting'} className="mt-3 w-full h-14 border border-white/15 hover:border-cream/50 hover:bg-white/[0.03] flex items-center justify-center gap-2.5 text-[13.5px] transition-colors disabled:opacity-50">
+                    {micState === 'requesting' ? <Loader2 size={15} className="animate-spin" /> : <Mic size={15} />} Allow microphone access
+                  </button>
+                ) : (
+                  <div className="mt-3 h-14 border border-white/10 px-4 flex items-center gap-4">
+                    <Mic size={15} className="text-brand-400 shrink-0" />
+                    <div className="flex-1 flex items-end gap-[3px] h-6" aria-label="Microphone level">
+                      {Array.from({ length: 32 }, (_, i) => {
+                        const on = i / 32 < micLevel;
+                        return <span key={i} className={`flex-1 transition-colors duration-75 ${on ? (i > 26 ? 'bg-brand-400' : 'bg-cream') : 'bg-white/10'}`} style={{ height: `${30 + Math.abs(Math.sin(i * 1.7)) * 70}%` }} />;
+                      })}
+                    </div>
+                    <span className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-cream/40 whitespace-nowrap">Say hello</span>
+                  </div>
+                )}
+                {micState === 'denied' && <p className="mt-2 text-[12.5px] text-rose-300">Microphone access was blocked. Allow it from your browser's address bar, then try again.</p>}
+                {!voiceSupported && <p className="mt-2 text-[12.5px] text-rose-300">This browser can't capture voice answers. Please use the latest Chrome or Edge.</p>}
+              </div>
+
+              <div>
+                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-cream/45">02 / Consent</p>
+                <label className="mt-3 flex items-start gap-3 border border-white/10 hover:border-white/20 p-4 text-[13px] leading-relaxed cursor-pointer select-none transition-colors">
+                  <input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} className="mt-[3px] w-4 h-4 shrink-0" />
+                  <span className="text-cream/65">I agree that this interview will be recorded and transcribed, and that my answers will be assessed by an AI system and reviewed by the hiring team.</span>
+                </label>
+              </div>
+
+              <div>
+                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-cream/45">03 / Join</p>
+                <button type="button" id="btn-join-room" onClick={handleJoin} disabled={!canJoin} className="cta mt-3 w-full disabled:opacity-35 disabled:cursor-not-allowed">
+                  <span className="flex-1">{tooEarly ? 'Waiting for the room to open' : 'Join interview'}</span><span><ArrowRight size={16} /></span>
+                </button>
+                <p className="mt-4 text-[12.5px] text-cream/45">Headphones help, and a quiet spot. The interview starts as soon as you join.</p>
+              </div>
+            </section>
+          </div>
+        )}
+
+        {stage === STAGE.CONNECTING && (
+          <div className="m-auto text-center">
+            <VoiceRing state="thinking" level={0} />
+            <p className="mt-8 font-mono text-[10.5px] uppercase tracking-[0.14em] text-cream/50">Connecting to your interviewer</p>
+          </div>
+        )}
+
+        {stage === STAGE.LIVE && (
+          <div className="flex-1 grid lg:grid-cols-[1fr_400px] min-h-0 max-h-[calc(100vh-4rem)]">
+            <section className="relative flex flex-col items-center justify-center px-6 sm:px-10 py-10 gap-10 min-h-0">
+              <VoiceRing state={muted && agentState === 'listening' ? 'muted' : agentState} level={micLevel} />
+              <div className="text-center max-w-[760px]">
+                <p className={`font-mono text-[10.5px] uppercase tracking-[0.14em] min-h-[1rem] ${agentState === 'speaking' ? 'text-signal-300' : agentState === 'listening' && !muted ? 'text-brand-400' : 'text-cream/45'}`} aria-live="polite">{status.label || 'Standing by'}</p>
+                {lastQuestion && <p key={lastQuestion} className="display text-[24px] sm:text-[32px] leading-[1.18] mt-5 text-cream animate-fade-up">{lastQuestion}</p>}
+                {liveCaption && agentState === 'listening' && <p className="mt-6 text-[15px] italic text-cream/50">“{liveCaption}”</p>}
+                {connectionLost && <p className="mt-6 font-mono text-[10.5px] uppercase tracking-[0.12em] text-rose-300">Connection lost · reconnecting</p>}
+                {notice && <p className="mt-6 text-[13.5px] text-amber-300">{notice}</p>}
+              </div>
+
+              <div className="w-full max-w-[720px]">
+                {typing ? (
+                  <form onSubmit={handleTypedSubmit} className="flex gap-2 border border-white/15 bg-ink-2/80 backdrop-blur p-2">
+                    <input autoFocus value={typedAnswer} onChange={e => setTypedAnswer(e.target.value)} placeholder="Type your answer" className="flex-1 bg-transparent px-3 text-[14px] text-cream placeholder:text-cream/30 focus:outline-none" />
+                    <button type="submit" disabled={!typedAnswer.trim() || !awaitingRef.current} className="h-10 px-4 bg-brand-500 hover:bg-brand-600 text-white font-mono text-[10.5px] uppercase tracking-[0.12em] disabled:opacity-35 flex items-center gap-1.5"><Send size={13} /> Send</button>
+                    <button type="button" onClick={() => { setTyping(false); if (awaitingRef.current && !mutedRef.current) startListening(); }} className="h-10 px-3 border border-white/15 font-mono text-[10.5px] uppercase tracking-[0.12em] text-cream/70 hover:text-cream">Voice</button>
+                  </form>
+                ) : (
+                  <div className="flex flex-wrap items-stretch justify-center border border-white/[0.1] bg-ink-2/70 backdrop-blur divide-x divide-white/[0.08]">
+                    <DockButton onClick={toggleMute} active={muted} tone={muted ? 'rose' : undefined} icon={muted ? MicOff : Mic}>{muted ? 'Unmute' : 'Mute'}</DockButton>
+                    <DockButton primary disabled={agentState !== 'listening' || muted} onClick={() => submitRef.current?.()} icon={CheckCircle}>I'm done answering</DockButton>
+                    <DockButton disabled={agentState === 'thinking' || agentState === 'processing' || !awaitingRef.current} onClick={repeatQuestion} icon={RotateCcw}>Repeat</DockButton>
+                    <DockButton onClick={() => { stopListening(); setTyping(true); }} icon={Keyboard}>Type</DockButton>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            <aside className="hidden lg:flex flex-col min-h-0 border-l border-white/[0.07] bg-ink-2/40">
+              <div className="flex items-center justify-between px-6 h-12 border-b border-white/[0.07] font-mono text-[10px] uppercase tracking-[0.14em] text-cream/45">
+                <span>Transcript</span><span>{String(answered).padStart(2, '0')} answered</span>
+              </div>
+              <ol className="flex-1 overflow-y-auto px-6 py-5 space-y-5" aria-live="polite">
+                {transcript.map((turn, i) => (
+                  <li key={i} className="animate-fade-in">
+                    <p className={`font-mono text-[9.5px] uppercase tracking-[0.14em] ${turn.speaker === 'candidate' ? 'text-brand-400' : 'text-signal-300'}`}>{String(i + 1).padStart(2, '0')} · {turn.speaker === 'candidate' ? 'You' : 'Interviewer'}</p>
+                    <p className={`mt-1.5 text-[13.5px] leading-relaxed ${turn.speaker === 'candidate' ? 'text-cream/70' : 'text-cream/90'}`}>{turn.text}</p>
+                  </li>
+                ))}
+                <div ref={transcriptEndRef} />
+              </ol>
+            </aside>
+          </div>
+        )}
+
+        {stage === STAGE.ENDED && (
+          <div className="m-auto max-w-lg w-full px-6 text-center animate-fade-up">
+            <svg width="64" height="64" viewBox="0 0 64 64" className="mx-auto" aria-hidden="true">
+              <rect x="1" y="1" width="62" height="62" fill="none" stroke="rgba(236,232,223,.18)" />
+              <path d="M20 33l8 8 16-18" fill="none" stroke="#f45f27" strokeWidth="3" pathLength="1" strokeDasharray="1" style={{ animation: 'draw .7s .15s var(--ease-out-expo) both' }} />
+            </svg>
+            <p className="mt-8 font-mono text-[10.5px] uppercase tracking-[0.14em] text-cream/45">Interview complete</p>
+            <h1 className="display text-[44px] mt-3">Thank you, {firstName}.</h1>
+            <p className="mt-5 text-[15px] leading-relaxed text-cream/60">
+              {endInfo?.questions_answered
+                ? `Your ${endInfo.questions_answered} answer${endInfo.questions_answered === 1 ? ' has' : 's have'} been submitted.`
+                : 'Your session has ended.'}{' '}
+              The hiring team will review the conversation and email you about next steps. You can close this tab.
+            </p>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
+
+function DockButton({ icon: Icon, children, primary, disabled, onClick, tone }) {
+  return (
+    <button type="button" onClick={onClick} disabled={disabled}
+      className={`flex-1 min-w-[120px] h-12 px-4 inline-flex items-center justify-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.12em] transition-colors disabled:opacity-30 disabled:cursor-not-allowed
+        ${primary ? 'bg-brand-500 text-white hover:bg-brand-600' : tone === 'rose' ? 'text-rose-300 bg-rose-500/10' : 'text-cream/75 hover:text-cream hover:bg-white/[0.05]'}`}>
+      <Icon size={14} />{children}
+    </button>
+  );
+}
+
+/** Radial "signal" ring: bars react to the mic while listening, pulse while the interviewer speaks. */
+function VoiceRing({ state, level = 0 }) {
+  const N = 72;
+  const listening = state === 'listening';
+  const speaking = state === 'speaking';
+  const busy = state === 'thinking' || state === 'processing';
+  const color = speaking ? '#7f98ff' : listening ? '#f45f27' : state === 'muted' ? '#fb7185' : 'rgba(236,232,223,.35)';
+  return (
+    <div className="relative w-[220px] h-[220px] sm:w-[260px] sm:h-[260px] [--r:74px] sm:[--r:88px]" aria-hidden="true">
+      <div className="absolute inset-0 rounded-full border border-white/[0.06]" />
+      <div className="absolute inset-[18%] rounded-full border border-dashed border-white/[0.09]" style={busy ? { animation: 'spin 6s linear infinite' } : undefined} />
+      {Array.from({ length: N }, (_, i) => {
+        const wobble = Math.abs(Math.sin(i * 2.399)) * 0.6 + 0.4;
+        const len = listening ? 6 + level * 46 * wobble : 6;
+        return (
+          <span key={i} className="absolute left-1/2 top-1/2 w-0 h-0" style={{ transform: `rotate(${(i / N) * 360}deg) translateY(calc(-1 * var(--r)))` }}>
+            <span className="absolute bottom-0 left-0 block w-[2px] -translate-x-1/2 rounded-full transition-[height] duration-75"
+              style={{ height: `${len}px`, background: color, opacity: listening ? 0.35 + level * 0.65 * wobble : 0.55,
+                animation: speaking ? `ring-bar .9s ${(i % 9) * 0.07}s ease-in-out infinite alternate` : undefined }} />
+          </span>
+        );
+      })}
+      <div className="absolute inset-[30%] rounded-full flex items-center justify-center transition-colors duration-300" style={{ background: speaking ? 'rgba(91,124,255,.12)' : listening ? 'rgba(244,95,39,.1)' : 'rgba(255,255,255,.03)' }}>
+        {speaking ? <Volume2 size={28} strokeWidth={1.5} className="text-signal-300" />
+          : listening ? <Mic size={28} strokeWidth={1.5} className="text-brand-400" />
+          : state === 'muted' ? <MicOff size={28} strokeWidth={1.5} className="text-rose-300" />
+          : <Loader2 size={26} strokeWidth={1.5} className={`text-cream/50 ${busy ? 'animate-spin' : ''}`} />}
+      </div>
+    </div>
+  );
+}

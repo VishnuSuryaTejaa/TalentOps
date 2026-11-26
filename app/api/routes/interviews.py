@@ -1,0 +1,91 @@
+"""Interview scheduling API: HR schedules, reschedules, cancels and re-sends interview invites."""
+from fastapi import APIRouter, Depends, HTTPException
+from app.auth import require_roles
+from pydantic import BaseModel
+
+
+router = APIRouter(prefix="/api/interviews", tags=["interviews"])
+
+
+# ── HR scheduling ────────────────────────────────────────────────────────────
+
+class ScheduleRequest(BaseModel):
+    candidate_id: str
+    slot_iso: str                      # ISO-8601; include an offset or Z
+    duration_minutes: int = 30
+    timezone: str = "UTC"              # IANA name used to format the invite
+    role_title: str = ""
+    job_description: str = ""
+    run_id: str | None = None          # pipeline run whose rubric should be used
+    send_invite: bool = True
+    application_id: str | None = None  # job application this interview belongs to
+
+
+class RescheduleRequest(BaseModel):
+    slot_iso: str
+    duration_minutes: int | None = None
+    timezone: str | None = None
+    notify: bool = True
+
+
+class CancelRequest(BaseModel):
+    notify: bool = True
+
+
+def _http_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, LookupError):
+        return HTTPException(status_code=404, detail=str(exc))
+    if isinstance(exc, ValueError):
+        return HTTPException(status_code=422, detail=str(exc))
+    return HTTPException(status_code=500, detail=str(exc))
+
+
+@router.post("/schedule", dependencies=[Depends(require_roles("recruiter"))])
+async def schedule(req: ScheduleRequest):
+    from app.services.interview_scheduler import schedule_interview
+    try:
+        result = await schedule_interview(
+            candidate_id=req.candidate_id, slot_iso=req.slot_iso, duration_minutes=req.duration_minutes,
+            timezone_str=req.timezone, role_title=req.role_title, job_description=req.job_description,
+            run_id=req.run_id, send_invite=req.send_invite, application_id=req.application_id,
+        )
+    except Exception as exc:
+        raise _http_error(exc)
+    if req.application_id:
+        from app.api.routes.jobs import link_interview
+        link_interview(req.application_id, result["interview"]["room_id"], result["interview"].get("slot_iso") or req.slot_iso)
+    return result
+
+
+@router.get("/scheduled", dependencies=[Depends(require_roles("recruiter", "hiring_manager"))])
+async def list_scheduled():
+    from app.services.interview_scheduler import list_scheduled_interviews
+    from app.services.email_handler import smtp_configured
+    return {"interviews": await list_scheduled_interviews(), "email_configured": smtp_configured()}
+
+
+@router.post("/{room_id}/reschedule", dependencies=[Depends(require_roles("recruiter"))])
+async def reschedule(room_id: str, req: RescheduleRequest):
+    from app.services.interview_scheduler import reschedule_interview
+    try:
+        return await reschedule_interview(room_id, req.slot_iso, req.duration_minutes, req.timezone, req.notify)
+    except Exception as exc:
+        raise _http_error(exc)
+
+
+@router.post("/{room_id}/cancel", dependencies=[Depends(require_roles("recruiter"))])
+async def cancel(room_id: str, req: CancelRequest | None = None):
+    from app.services.interview_scheduler import cancel_interview
+    try:
+        return await cancel_interview(room_id, notify=(req.notify if req else True))
+    except Exception as exc:
+        raise _http_error(exc)
+
+
+@router.post("/{room_id}/resend-invite", dependencies=[Depends(require_roles("recruiter"))])
+async def resend(room_id: str):
+    from app.services.interview_scheduler import resend_invite
+    try:
+        return await resend_invite(room_id)
+    except Exception as exc:
+        raise _http_error(exc)
