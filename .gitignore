@@ -42,3 +42,5 @@ data/
 
 # Vercel CLI link (project/org ids)
 .vercel/
+.vercel
+.env*
