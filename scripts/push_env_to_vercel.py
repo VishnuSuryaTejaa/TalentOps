@@ -60,16 +60,46 @@ def jwt_role(key: str) -> str | None:
         return None
 
 
+def find_vercel() -> tuple[str, dict[str, str]] | None:
+    """Locate the Vercel CLI even when the shell hasn't loaded nvm/Homebrew paths.
+
+    The CLI is a Node script, so its folder (which also holds `node` for nvm installs)
+    is put first on PATH for the child process.
+    """
+    import glob
+    import os
+    import shutil
+    candidates = [shutil.which("vercel")]
+    candidates += sorted(glob.glob(os.path.expanduser("~/.nvm/versions/node/*/bin/vercel")), reverse=True)
+    candidates += ["/opt/homebrew/bin/vercel", "/usr/local/bin/vercel", os.path.expanduser("~/.npm-global/bin/vercel"),
+                   os.path.expanduser("~/.volta/bin/vercel"), os.path.expanduser("~/Library/pnpm/vercel")]
+    for path in candidates:
+        if path and os.path.exists(path):
+            env = dict(os.environ)
+            env["PATH"] = os.path.dirname(path) + os.pathsep + env.get("PATH", "")
+            return path, env
+    return None
+
+
+VERCEL: tuple[str, dict[str, str]] | None = None
+
+
 def add(name: str, value: str, sensitive: bool) -> bool:
-    cmd = ["vercel", "env", "add", name, "--environment", ENVIRONMENTS, "--force", "--yes",
+    exe, child_env = VERCEL
+    cmd = [exe, "env", "add", name, "--environment", ENVIRONMENTS, "--force", "--yes",
            "--sensitive" if sensitive else "--no-sensitive"]
-    result = subprocess.run(cmd, input=value, text=True, capture_output=True, cwd=ROOT)
+    result = subprocess.run(cmd, input=value, text=True, capture_output=True, cwd=ROOT, env=child_env)
     ok = result.returncode == 0
     print(f"  {'✓' if ok else '✗'} {name}{'' if ok else '  — ' + (result.stderr or result.stdout).strip().splitlines()[-1][:160]}")
     return ok
 
 
 def main() -> int:
+    global VERCEL
+    VERCEL = find_vercel()
+    if VERCEL is None:
+        print("Couldn't find the Vercel CLI. Install it with `npm i -g vercel`, then run this again.")
+        return 1
     if not (ROOT / ".vercel" / "project.json").exists():
         print("This folder isn't linked to a Vercel project yet. Run `vercel link` first.")
         return 1
