@@ -692,7 +692,7 @@ export default function InterviewRoom({ roomId }) {
                 <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-cream/45">02 / Consent</p>
                 <label className="mt-3 flex items-start gap-3 border border-white/10 hover:border-white/20 p-4 text-[13px] leading-relaxed cursor-pointer select-none transition-colors">
                   <input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} className="mt-[3px] w-4 h-4 shrink-0" />
-                  <span className="text-cream/65">I agree that this interview will be recorded and transcribed, and that my answers will be assessed by an AI system and reviewed by the hiring team.</span>
+                  <span className="text-cream/65">I agree that this interview will be recorded and transcribed, and that my answers will be assessed by an AI system and reviewed by the hiring team. Members of the hiring team may follow the interview live and suggest topics to the interviewer.</span>
                 </label>
               </div>
 

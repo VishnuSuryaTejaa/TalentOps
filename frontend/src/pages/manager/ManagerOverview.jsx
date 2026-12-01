@@ -4,7 +4,7 @@ import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { Link, navigate } from '../../lib/router';
 import { InkStrip, PageHeader, Card, EmptyState, Loading, Notice, DecisionBadge, RecommendationBadge, StatusBadge, formatDateTime, relativeTime } from '../../components/ui';
-import { useInterviews } from '../../components/interviews';
+import { useInterviews, ObserveLink } from '../../components/interviews';
 import { RequestStatusBadge } from '../../components/hiring';
 import { NewRequestModal, useRequisitions } from './HiringRequestsPage';
 import { Plus, Briefcase } from 'lucide-react';
@@ -120,6 +120,7 @@ export default function ManagerOverview() {
                       <p className="text-xs text-slate-500 truncate">{formatDateTime(iv.slot_iso)}</p>
                     </div>
                     <StatusBadge status={iv.status} />
+                    <ObserveLink iv={iv} />
                   </li>
                 ))}
               </ul>

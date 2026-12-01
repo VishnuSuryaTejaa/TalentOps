@@ -7,8 +7,11 @@ Candidate (no account — the unguessable room id is the capability):
   POST /api/rooms/{room_id}/session/end       end early → closing line
   POST /api/rooms/{room_id}/session/evaluate  score the finished interview (idempotent)
 
-Staff:
-  POST /api/rooms/{room_id}/end               end a live interview and score it
+Staff (recruiter / hiring manager / admin) join as observers, never as the candidate:
+  GET    /api/rooms/{room_id}/monitor             live status, transcript and notes
+  POST   /api/rooms/{room_id}/notes               {text} note for the interviewer's next question
+  DELETE /api/rooms/{room_id}/notes/{note_id}     withdraw a note that hasn't been used yet
+  POST   /api/rooms/{room_id}/end                 end a live interview and score it
 """
 from __future__ import annotations
 
@@ -96,3 +99,42 @@ async def end_room(room_id: str, ended_by: str = "recruiter") -> dict[str, Any]:
     if await room_manager.load_room(room_id) is None:
         raise HTTPException(status_code=404, detail=f"Room {room_id!r} not found")
     return await room_manager.close_room(room_id, ended_by=ended_by)
+
+
+# ── staff observers ──────────────────────────────────────────────────────────
+
+class NoteIn(BaseModel):
+    text: str = Field(..., min_length=1, max_length=500)
+
+
+@router.get("/{room_id}/monitor", dependencies=[Depends(require_roles("recruiter", "hiring_manager"))])
+async def monitor_room(room_id: str) -> dict[str, Any]:
+    try:
+        return await interview_engine.monitor(room_id)
+    except interview_engine.SessionError as exc:
+        raise _http(exc)
+
+
+@router.post("/{room_id}/notes")
+async def add_note(room_id: str, body: NoteIn,
+                   user: dict = Depends(require_roles("recruiter", "hiring_manager"))) -> dict[str, Any]:
+    from app.rooms import staff_notes
+    try:
+        state = await interview_engine.monitor(room_id)
+    except interview_engine.SessionError as exc:
+        raise _http(exc)
+    if state["status"] not in ("SCHEDULED", "WAITING", "ACTIVE"):
+        raise HTTPException(status_code=409, detail="This interview has ended, so the interviewer can't use new notes.")
+    try:
+        note = await staff_notes.add(room_id, body.text, user)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    return {"note": note}
+
+
+@router.delete("/{room_id}/notes/{note_id}", dependencies=[Depends(require_roles("recruiter", "hiring_manager"))])
+async def withdraw_note(room_id: str, note_id: str) -> dict[str, Any]:
+    from app.rooms import staff_notes
+    if not await staff_notes.withdraw(room_id, note_id):
+        raise HTTPException(status_code=409, detail="That note was already used by the interviewer.")
+    return {"ok": True}

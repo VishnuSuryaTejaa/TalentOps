@@ -4,6 +4,7 @@ import { navigate, usePath, match } from './lib/router';
 import AppShell from './layout/AppShell';
 import Login from './pages/Login';
 import InterviewRoom from './components/InterviewRoom';
+import InterviewMonitor from './components/InterviewMonitor';
 import { Loading } from './components/ui';
 
 import RecruiterOverview from './pages/recruiter/RecruiterOverview';
@@ -68,7 +69,12 @@ function StaffApp({ path }) {
 export default function App() {
   const path = usePath();
   const room = match('/interview/:roomId', path);
-  if (room) return <InterviewRoom roomId={room.roomId} />;  // candidates: no sign-in
+  if (room) {
+    // Signed-in staff observe and guide the interviewer; everyone else is the candidate (no sign-in).
+    // "?as=candidate" lets staff try the candidate experience in the same browser.
+    const asCandidate = new URLSearchParams(window.location.search).get('as') === 'candidate';
+    return getToken() && !asCandidate ? <InterviewMonitor roomId={room.roomId} /> : <InterviewRoom roomId={room.roomId} />;
+  }
   if (path === '/careers' || path === '/careers/') return <CareersPage />;
   const post = match('/careers/:slug', path);
   if (post) return <JobPostPage slug={post.slug} />;

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Copy, Check, ExternalLink, Mail, CalendarClock, XCircle, Square, MoreHorizontal } from 'lucide-react';
+import { Copy, Check, ExternalLink, Mail, CalendarClock, XCircle, Square, MoreHorizontal, Eye } from 'lucide-react';
 import { api } from '../lib/api';
 import { Link } from '../lib/router';
 import { Modal, Notice, StatusBadge, DecisionBadge, RecommendationBadge, Spinner, formatDateTime, relativeTime } from './ui';
@@ -16,6 +16,22 @@ function defaultSlot() {
   const d = new Date(Date.now() + 60 * 60 * 1000);
   d.setMinutes(d.getMinutes() < 30 ? 30 : 60, 0, 0);
   return toLocalInput(d);
+}
+
+/**
+ * Opens the interview as an observer (staff never join as the candidate). Same-origin path,
+ * so the staff sign-in carries over to the new tab.
+ */
+export function ObserveLink({ iv, className = 'btn btn-secondary btn-sm' }) {
+  if (!['SCHEDULED', 'WAITING', 'ACTIVE'].includes(iv.status)) return null;
+  const live = iv.status === 'ACTIVE';
+  return (
+    <a href={`/interview/${iv.room_id}`} target="_blank" rel="noreferrer" className={className}
+      title={live ? 'Watch the live interview and guide the interviewer' : 'Brief the interviewer and watch when it starts'}>
+      {live ? <span className="relative inline-flex w-2 h-2"><span className="absolute inset-0 rounded-full bg-rose-500 animate-ping opacity-70" /><span className="relative w-2 h-2 rounded-full bg-rose-500" /></span> : <Eye size={14} />}
+      {live ? 'Watch live' : 'Observe'}
+    </a>
+  );
 }
 
 /** Describe what happened to the invite email in plain words. */
@@ -227,6 +243,7 @@ export function RecruiterActions({ iv, onChanged, onMessage }) {
   return (
     <div className="flex items-center gap-1.5 justify-end">
       {busy && <Spinner size={16} />}
+      <ObserveLink iv={iv} />
       {upcoming && <CopyLinkButton url={iv.room_url} />}
       {(iv.status === 'ACTIVE' || iv.status === 'INTERRUPTED') && (
         <button type="button" className="btn btn-danger btn-sm" disabled={busy}
@@ -242,7 +259,7 @@ export function RecruiterActions({ iv, onChanged, onMessage }) {
             <>
               <div className="fixed inset-0 z-10" onClick={() => setMenu(false)} />
               <div className="absolute right-0 mt-1 w-48 card py-1 z-20 shadow-lg">
-                {upcoming && <a href={iv.room_url} target="_blank" rel="noreferrer" className="flex items-center gap-2 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"><ExternalLink size={14} /> Open candidate view</a>}
+                {upcoming && <a href={`/interview/${iv.room_id}?as=candidate`} target="_blank" rel="noreferrer" className="flex items-center gap-2 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"><ExternalLink size={14} /> Open candidate view</a>}
                 {upcoming && <button type="button" className="w-full flex items-center gap-2 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
                   onClick={() => run(async () => { const d = await api(`/api/interviews/${iv.room_id}/resend-invite`, { method: 'POST' }); return emailOutcome(d.email) || { tone: 'success', text: 'Invitation resent.' }; })}><Mail size={14} /> Resend invitation</button>}
                 <button type="button" className="w-full flex items-center gap-2 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50" onClick={() => { setMenu(false); setRescheduling(true); }}><CalendarClock size={14} /> Reschedule</button>

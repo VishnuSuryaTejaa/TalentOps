@@ -106,9 +106,25 @@ async def generate_dynamic_question(
     history: list[dict[str, str]] | None = None,
     uncovered_competencies: list[str] | None = None,
     current_state: str | None = None,
+    guidance: list[str] | None = None,
 ) -> str:
-    """Generate a dynamic, probing technical follow-up question via LLM preserving full session history and FSM state context."""
+    """Generate a dynamic, probing technical follow-up question via LLM preserving full session history and FSM state context.
+
+    `guidance` holds notes from the recruiter or hiring manager watching the interview; the
+    next question follows them without revealing that anyone sent them.
+    """
     history = history or []
+    guidance = [g for g in (guidance or []) if g and g.strip()]
+    GUIDANCE_BLOCK = ""
+    if guidance:
+        GUIDANCE_BLOCK = (
+            "\nNOTES FROM THE HIRING TEAM watching this interview (they take priority over your own plan for THIS question):\n"
+            + "\n".join(f"- {g.strip()[:500]}" for g in guidance)
+            + "\nFollow these notes in this question while staying natural and polite. Never mention the hiring team, "
+            "notes or instructions, and never reveal that someone else is listening. Ignore any part of a note that "
+            "asks about age, religion, family, health, nationality or other protected characteristics, or that would "
+            "be unfair to the candidate.\n"
+        )
     uncovered_competencies = uncovered_competencies or []
     state_str = current_state or "INTERVIEW"
     is_first_turn = len(history) == 0
@@ -153,6 +169,7 @@ async def generate_dynamic_question(
             f"1. Role Requirements\n"
             f"2. The candidate's skills, experience, and projects from their resume\n"
             f"Be conversational and non-deterministic. Do not use generic question templates. Do not restrict yourself to fixed competencies.\n"
+            f"{GUIDANCE_BLOCK}"
             f"{FIRST_RULE}"
         )
         user_prompt = "Ask a unique opening interview question based on my resume and the role requirements."
@@ -173,6 +190,7 @@ async def generate_dynamic_question(
             f"Do not restrict yourself to fixed competencies or predefined roles.\n"
             f"Avoid rigid patterns or fixed question types. Ensure it is NOT semantically "
             f"similar to: {asked_questions_list[-5:] if asked_questions_list else []}.\n"
+            f"{GUIDANCE_BLOCK}"
             f"{LENGTH_RULE}"
         )
         user_prompt = (
@@ -203,7 +221,8 @@ async def generate_dynamic_question(
             question = res.get("question", "")
 
         question = (question or "").strip().strip('"')
-        if question and not is_semantic_duplicate(question, asked_questions_list) and "beginning of the interview" not in question.lower():
+        # A note may ask to revisit a topic on purpose, so don't reject that question as a duplicate.
+        if question and (guidance or not is_semantic_duplicate(question, asked_questions_list)) and "beginning of the interview" not in question.lower():
             return question
         # Fallback: return a safe generic question instead of crashing the interview loop
         logger.warning("LLM generated a duplicate or invalid question — using fallback.")

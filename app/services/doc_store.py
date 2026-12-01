@@ -69,6 +69,12 @@ class _SupabaseBackend:
             start += page
         return [r["data"] for r in rows]
 
+    def list_prefix(self, collection: str, prefix: str) -> list[dict[str, Any]]:
+        safe = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        res = (self._table().select("id,data").eq("namespace", self.ns).eq("collection", collection)
+               .like("id", f"{safe}%").order("created_at").limit(1000).execute())
+        return [r["data"] for r in (res.data or [])]
+
     def get(self, collection: str, doc_id: str) -> dict[str, Any] | None:
         res = (self._table().select("data").eq("namespace", self.ns).eq("collection", collection)
                .eq("id", doc_id).limit(1).execute())
@@ -112,6 +118,10 @@ class _FileBackend:
     def list(self, collection: str) -> list[dict[str, Any]]:
         with _lock:
             return list(self._bucket(self._load(), collection).values())
+
+    def list_prefix(self, collection: str, prefix: str) -> list[dict[str, Any]]:
+        with _lock:
+            return [v for k, v in self._bucket(self._load(), collection).items() if k.startswith(prefix)]
 
     def get(self, collection: str, doc_id: str) -> dict[str, Any] | None:
         with _lock:
@@ -182,6 +192,11 @@ def backend_name() -> str:
 
 def list_docs(collection: str) -> list[dict[str, Any]]:
     return copy.deepcopy(backend().list(collection))
+
+
+def list_docs_with_prefix(collection: str, prefix: str) -> list[dict[str, Any]]:
+    """Documents whose id starts with `prefix` (e.g. every note for one interview room)."""
+    return copy.deepcopy(backend().list_prefix(collection, prefix))
 
 
 def get_doc(collection: str, doc_id: str) -> dict[str, Any] | None:

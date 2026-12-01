@@ -11,6 +11,10 @@ Candidate-facing endpoints (the unguessable room id is the capability):
   POST /api/rooms/{id}/session/end       candidate ends early → closing line
   POST /api/rooms/{id}/session/evaluate  scores the transcript once the interview has ended
 
+Staff (signed in) never start the interview; they observe it:
+  GET  /api/rooms/{id}/monitor           live state + transcript + notes (see monitor())
+  POST /api/rooms/{id}/notes             a note the interviewer follows in its next question
+
 Session document (metadata["session"])
   state            ACTIVE | ENDED
   turn             number of the question awaiting an answer (1-based)
@@ -173,7 +177,27 @@ async def _load_context(room: InterviewRoom) -> dict[str, Any]:
     }
 
 
-async def _generate_question(session: dict[str, Any], last_answer: str) -> str:
+async def _pending_notes(room_id: str) -> list[dict[str, Any]]:
+    """Staff notes waiting for the next question. A storage problem never blocks the interview."""
+    from app.rooms import staff_notes
+    try:
+        return await staff_notes.pending(str(room_id))
+    except Exception as exc:
+        logger.warning("Could not load staff notes for room %s: %s", room_id, exc)
+        return []
+
+
+async def _mark_notes_applied(notes: list[dict[str, Any]], turn: int) -> None:
+    if not notes:
+        return
+    from app.rooms import staff_notes
+    try:
+        await staff_notes.mark_applied(notes, turn)
+    except Exception as exc:
+        logger.warning("Could not mark staff notes as applied: %s", exc)
+
+
+async def _generate_question(session: dict[str, Any], last_answer: str, guidance: list[str] | None = None) -> str:
     from app.agents.interviewer import generate_dynamic_question
     ctx = session.get("context") or {}
     history = session.get("history") or []
@@ -191,6 +215,7 @@ async def _generate_question(session: dict[str, Any], last_answer: str) -> str:
         history=history,
         uncovered_competencies=uncovered,
         current_state=phase,
+        guidance=guidance,
     )
 
 
@@ -365,7 +390,8 @@ async def start(room_id: str, consented: bool, consent_text: str = "") -> dict[s
         "last_activity": _iso(now), "max_questions": max_q, "duration_min": duration,
         "context": context, "processing": None,
     }
-    first = await _generate_question(session, "")
+    notes = await _pending_notes(room_id)   # staff can brief the interviewer before the candidate joins
+    first = await _generate_question(session, "", guidance=[n["text"] for n in notes])
     first_name = (context.get("candidate_name") or "there").split()[0]
     greeting = (
         f"Hi {first_name}, thanks for joining, and welcome. I'm the interviewer for the {context['role_title']} role. "
@@ -378,6 +404,7 @@ async def start(room_id: str, consented: bool, consent_text: str = "") -> dict[s
     meta["session"] = session
     await _save(row, meta, status=RoomStatus.ACTIVE.value, started_at=_iso(now))
     await _append_transcript(room.interview_id, "interviewer", greeting, 1)
+    await _mark_notes_applied(notes, 1)
     log_event(run_id=meta.get("run_id") or str(room_id), source="interview_engine", event_type="interview_started",
               payload={"room_id": str(room_id), "candidate_id": room.candidate_id})
     return _active_payload(session, await _speech(greeting))
@@ -431,11 +458,13 @@ async def answer(room_id: str, turn: int, text: str) -> dict[str, Any]:
     if turn >= max_q or (remaining is not None and remaining <= STOP_WHEN_REMAINING_SEC):
         return await _close(row, meta, session, reason="completed", ended_by="system")
 
+    notes = await _pending_notes(room_id)
     try:
-        nxt = await _generate_question(session, text)
+        nxt = await _generate_question(session, text, guidance=[n["text"] for n in notes])
     except Exception as exc:
         logger.error("Question generation failed for room %s: %s", room_id, exc)
         nxt = "Can you walk me through a challenging problem you solved recently and how you approached it?"
+        notes = []   # the fallback question didn't follow them; keep them for the next one
     prefix = ""
     if remaining is not None and remaining <= WARN_WHEN_REMAINING_SEC and not session.get("warned"):
         session["warned"] = True
@@ -455,6 +484,7 @@ async def answer(room_id: str, turn: int, text: str) -> dict[str, Any]:
     meta["session"] = session
     await _save(row, meta)
     await _append_transcript(row["interview_id"], "interviewer", spoken, turn + 1)
+    await _mark_notes_applied(notes, turn + 1)
     return _active_payload(session, await _speech(spoken))
 
 
@@ -468,6 +498,53 @@ async def _close(row: dict[str, Any], meta: dict[str, Any], session: dict[str, A
     await _append_transcript(row["interview_id"], "interviewer", closing, int(session.get("turn") or 0))
     return {"status": "ended", "reason": reason, "questions_answered": result["questions_answered"],
             "closing": {"text": closing, **(await _speech(closing))}, "transcript": session.get("transcript") or []}
+
+
+async def monitor(room_id: str) -> dict[str, Any]:
+    """Everything an observing recruiter or hiring manager sees. Never starts the interview."""
+    from app.rooms import staff_notes
+    from app.services.interview_scheduler import join_window
+
+    row = await _load_row(room_id)
+    await expire_if_stale(row)
+    meta = dict(row.get("metadata") or {})
+    session = dict(meta.get("session") or {})
+    status = "CANCELLED" if meta.get("cancelled") else (row.get("status") or RoomStatus.SCHEDULED.value)
+    processing = session.get("processing") or {}
+    started = _parse(processing.get("at"))
+    thinking = bool(processing) and started is not None and (_now() - started).total_seconds() < PROCESSING_LOCK_SEC
+    try:
+        notes = await staff_notes.for_room(str(room_id))
+    except Exception as exc:
+        logger.warning("Could not load staff notes for room %s: %s", room_id, exc)
+        notes = []
+    ctx = session.get("context") or {}
+    return {
+        "room_id": str(row["room_id"]),
+        "candidate_name": ctx.get("candidate_name") or meta.get("candidate_name") or "Candidate",
+        "candidate_email": meta.get("candidate_email"),
+        "role_title": ctx.get("role_title") or meta.get("role_title") or "Interview",
+        "slot_iso": meta.get("slot_iso"),
+        "duration_minutes": int(meta.get("duration_minutes") or DEFAULT_DURATION_MIN),
+        "status": status,
+        "join_window": join_window(meta, row.get("status") or RoomStatus.SCHEDULED.value),
+        "session": {
+            "state": session.get("state") or "NOT_STARTED",
+            "turn": int(session.get("turn") or 0),
+            "max_questions": int(session.get("max_questions") or meta.get("max_questions") or DEFAULT_MAX_QUESTIONS),
+            "answered": len(session.get("history") or []),
+            "remaining_seconds": _remaining(session) if session.get("state") == "ACTIVE" else None,
+            "started_at": session.get("started_at"),
+            "last_activity": session.get("last_activity"),
+            "thinking": thinking,
+            "transcript": session.get("transcript") or [],
+        },
+        "notes": notes,
+        "ended_by": meta.get("ended_by"),
+        "end_reason": meta.get("end_reason"),
+        "evaluation_status": meta.get("evaluation_status"),
+        "server_time": _iso(_now()),
+    }
 
 
 async def end(room_id: str, reason: str = "candidate_ended", ended_by: str = "candidate") -> dict[str, Any]:

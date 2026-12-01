@@ -4,7 +4,7 @@ import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { Link, navigate } from '../../lib/router';
 import { InkStrip, PageHeader, Card, StatusBadge, DecisionBadge, EmptyState, Loading, Notice, formatTime, formatDateTime, relativeTime } from '../../components/ui';
-import { ScheduleModal, CopyLinkButton, useInterviews } from '../../components/interviews';
+import { ScheduleModal, CopyLinkButton, ObserveLink, useInterviews } from '../../components/interviews';
 import { PriorityBadge, MatchBadge } from '../../components/hiring';
 import { ClipboardList, Inbox } from 'lucide-react';
 
@@ -149,6 +149,7 @@ export default function RecruiterOverview() {
                     <p className="text-xs text-slate-500">{formatDateTime(iv.slot_iso)} ({relativeTime(iv.slot_iso)})</p>
                   </div>
                   <StatusBadge status={iv.status} />
+                  <ObserveLink iv={iv} />
                 </li>
               ))}
             </ul>
