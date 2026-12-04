@@ -15,10 +15,14 @@ Backends
 
 ``namespace`` keeps local development data ("dev") apart from production ("prod") when both
 point at the same Supabase project.
+
+Every write records when it happened (``updated_at``; the file backend keeps its own record), so a
+view that polls, such as an observer's live mirror of the coding workspace, can ask only for what's new.
 """
 from __future__ import annotations
 
 import copy
+import datetime as dt
 import json
 import logging
 import os
@@ -40,8 +44,11 @@ class DocStoreUnavailable(RuntimeError):
 
 
 def _now() -> str:
-    import datetime as dt
     return dt.datetime.now(dt.timezone.utc).isoformat()
+
+
+def _utc(value: dt.datetime) -> dt.datetime:
+    return value.astimezone(dt.timezone.utc) if value.tzinfo else value.replace(tzinfo=dt.timezone.utc)
 
 
 # ── backends ─────────────────────────────────────────────────────────────────
@@ -69,10 +76,13 @@ class _SupabaseBackend:
             start += page
         return [r["data"] for r in rows]
 
-    def list_prefix(self, collection: str, prefix: str) -> list[dict[str, Any]]:
+    def list_prefix(self, collection: str, prefix: str, since: dt.datetime | None = None) -> list[dict[str, Any]]:
         safe = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        res = (self._table().select("id,data").eq("namespace", self.ns).eq("collection", collection)
-               .like("id", f"{safe}%").order("created_at").limit(1000).execute())
+        query = (self._table().select("id,data").eq("namespace", self.ns).eq("collection", collection)
+                 .like("id", f"{safe}%"))
+        if since is not None:       # "Z", not "+00:00": a plus sign in a query string can be read as a space
+            query = query.gte("updated_at", _utc(since).isoformat().replace("+00:00", "Z"))
+        res = query.order("created_at").limit(1000).execute()
         return [r["data"] for r in (res.data or [])]
 
     def get(self, collection: str, doc_id: str) -> dict[str, Any] | None:
@@ -92,6 +102,7 @@ class _SupabaseBackend:
 
 class _FileBackend:
     name = "file"
+    WRITTEN = "__written_at__"         # per namespace: collection -> id -> when it was last written (updated_at)
 
     def __init__(self, path: Path, namespace: str) -> None:
         self.path = path
@@ -115,13 +126,22 @@ class _FileBackend:
     def _bucket(self, data: dict[str, Any], collection: str) -> dict[str, Any]:
         return data.setdefault(self.ns, {}).setdefault(collection, {})
 
+    def _written(self, data: dict[str, Any], collection: str) -> dict[str, str]:
+        return data.setdefault(self.ns, {}).setdefault(self.WRITTEN, {}).setdefault(collection, {})
+
     def list(self, collection: str) -> list[dict[str, Any]]:
         with _lock:
             return list(self._bucket(self._load(), collection).values())
 
-    def list_prefix(self, collection: str, prefix: str) -> list[dict[str, Any]]:
+    def list_prefix(self, collection: str, prefix: str, since: dt.datetime | None = None) -> list[dict[str, Any]]:
         with _lock:
-            return [v for k, v in self._bucket(self._load(), collection).items() if k.startswith(prefix)]
+            data = self._load()
+            docs = [(k, v) for k, v in self._bucket(data, collection).items() if k.startswith(prefix)]
+            if since is None:
+                return [v for _, v in docs]
+            written, after = self._written(data, collection), _utc(since)
+            # A document from before write times were kept counts as new: a poller sees it again, never misses it.
+            return [v for k, v in docs if k not in written or dt.datetime.fromisoformat(written[k]) >= after]
 
     def get(self, collection: str, doc_id: str) -> dict[str, Any] | None:
         with _lock:
@@ -131,12 +151,14 @@ class _FileBackend:
         with _lock:
             all_data = self._load()
             self._bucket(all_data, collection)[doc_id] = data
+            self._written(all_data, collection)[doc_id] = _now()
             self._save(all_data)
 
     def delete(self, collection: str, doc_id: str) -> None:
         with _lock:
             all_data = self._load()
             self._bucket(all_data, collection).pop(doc_id, None)
+            self._written(all_data, collection).pop(doc_id, None)
             self._save(all_data)
 
 
@@ -194,9 +216,10 @@ def list_docs(collection: str) -> list[dict[str, Any]]:
     return copy.deepcopy(backend().list(collection))
 
 
-def list_docs_with_prefix(collection: str, prefix: str) -> list[dict[str, Any]]:
-    """Documents whose id starts with `prefix` (e.g. every note for one interview room)."""
-    return copy.deepcopy(backend().list_prefix(collection, prefix))
+def list_docs_with_prefix(collection: str, prefix: str, since: dt.datetime | None = None) -> list[dict[str, Any]]:
+    """Documents whose id starts with `prefix` (e.g. every note for one interview room). With `since`,
+    only those written at or after that time (by the server's clock)."""
+    return copy.deepcopy(backend().list_prefix(collection, prefix, since))
 
 
 def get_doc(collection: str, doc_id: str) -> dict[str, Any] | None:

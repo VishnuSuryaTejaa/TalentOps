@@ -9,6 +9,7 @@ import StageStrip from '../../components/report/StageStrip';
 import DefendStage from '../../components/report/DefendStage';
 import { AnswerRow } from '../../components/report/Evidence';
 import IntegrityPanel from '../../components/report/IntegrityPanel';
+import SetupSummary from '../../components/report/SetupSummary';
 import { integrityReport } from '../../components/workspace/clients';
 
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : null; };
@@ -258,7 +259,7 @@ export default function ReviewPage({ roomId }) {
         <div>
           <p className="eyebrow mb-3 flex items-center gap-2"><span className="w-1.5 h-1.5 bg-brand-500" />Interview review / {interview.role_title || "Role"}</p>
           <h1 className="display text-[32px] sm:text-[40px] text-slate-950">{interview.candidate_name}</h1>
-          <p className="text-sm text-slate-500 mt-1">{interview.role_title} · interviewed {formatDateTime(interview.started_at || interview.slot_iso)} · {interview.questions_answered || 0} answers{interview.ended_by ? ` · ended by ${interview.ended_by}` : ''}</p>
+          <p className="text-sm text-slate-500 mt-1">{interview.role_title} · interviewed {formatDateTime(interview.started_at || interview.slot_iso)} · {interview.questions_answered || 0} {interview.questions_answered === 1 ? 'answer' : 'answers'}{interview.answer_mode === 'typed' ? ' (typed)' : ''}{interview.accommodations?.labels?.length ? ` · ${interview.accommodations.labels.join(', ')}` : ''}{interview.ended_by ? ` · ended by ${interview.ended_by}` : ''}</p>
         </div>
         <div className="flex items-center gap-2"><StatusBadge status={interview.status} /><DecisionBadge decision={interview.decision?.decision} /></div>
       </div>
@@ -356,6 +357,7 @@ export default function ReviewPage({ roomId }) {
 
         <div className="space-y-6 xl:sticky xl:top-6">
           <DecisionPanel interview={interview} integrity={integrity?.summary || null} onSaved={(decision) => setInterview(iv => ({ ...iv, decision }))} />
+          <SetupSummary interview={interview} />
           {Object.keys(behavior).length > 0 && (
             <Card title="Communication">
               <div className="space-y-3">

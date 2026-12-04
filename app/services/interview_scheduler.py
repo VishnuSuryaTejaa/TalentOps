@@ -8,7 +8,9 @@ Flow
 2. The candidate opens the link. `public_room_info()` tells the lobby whether
    the room is open yet (`join_window()`): it opens JOIN_EARLY_MINUTES before
    the slot and closes JOIN_LATE_MINUTES after the slot ends.
-3. HR can list, reschedule, cancel, or resend the invite.
+3. HR can list, reschedule, cancel, or resend the invite, and set accommodations
+   (extra time, typed answers; app/rooms/accommodations.py) until the interview
+   starts: `set_accommodations()`. With extra time the slot is that much longer.
 """
 from __future__ import annotations
 
@@ -20,6 +22,7 @@ import uuid
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from app.rooms import accommodations as adjustments
 from app.services.database import db
 from app.services.email_handler import send_email
 from app.supabase_client import log_event
@@ -78,7 +81,7 @@ def join_window(metadata: dict[str, Any], status: str) -> dict[str, Any]:
     except Exception:
         return {"can_join": True, "reason": "open", "opens_at": None, "closes_at": None}
 
-    duration = int(metadata.get("duration_minutes") or DEFAULT_DURATION_MINUTES)
+    duration = adjustments.length_minutes(metadata, int(metadata.get("duration_minutes") or DEFAULT_DURATION_MINUTES))
     opens_at = slot - dt.timedelta(minutes=JOIN_EARLY_MINUTES)
     closes_at = slot + dt.timedelta(minutes=duration + JOIN_LATE_MINUTES)
     now = _now()
@@ -105,17 +108,41 @@ def render_interview_invite_email(
     timezone_str: str = "UTC",
     duration_minutes: int = DEFAULT_DURATION_MINUTES,
     rescheduled: bool = False,
+    accommodations: dict[str, Any] | None = None,
+    updated: bool = False,
 ) -> tuple[str, str, str]:
-    """Return (subject, html_body, plain_text) for an interview invitation."""
+    """Return (subject, html_body, plain_text) for an interview invitation. `duration_minutes` is the real
+    length, with any extra time; `accommodations` what has been arranged; `updated`: they've just changed."""
     formatted_date, formatted_time = format_slot(slot_iso, timezone_str)
-    verb = "Rescheduled" if rescheduled else "Invitation"
+    verb = "Rescheduled" if rescheduled else "Updated" if updated else "Invitation"
     subject = f"Interview {verb}: {role_title} — {formatted_date}"
+    arranged = adjustments.labels(accommodations)
+    typed = bool((accommodations or {}).get("typed_answers"))
 
     intro = (
         f"Your interview for the {role_title} position has been rescheduled. The new details are below."
         if rescheduled else
+        f"Your interview for the {role_title} position has been updated with the adjustments below."
+        if updated else
         f"Thank you for your interest in the {role_title} position. We'd like to invite you to an interview."
     )
+    fmt = ("AI-led interview: the questions are spoken and shown on screen, and you type your answers" if typed
+           else "AI-led voice interview (you answer out loud)")
+    arranged_line = f"- Arranged for you: {', '.join(arranged)}\n" if arranged else ""
+    steps = (
+        [f"Open the link on a laptop or desktop using Chrome or Edge. The room opens {JOIN_EARLY_MINUTES} minutes before your start time.",
+         "In the room, a short check tests your speaker and browser, then you confirm consent.",
+         "Find a quiet place with a stable internet connection.",
+         "The interviewer asks each question out loud and shows it on screen. Type your answer and send it."]
+        if typed else
+        [f"Open the link on a laptop or desktop using Chrome or Edge. The room opens {JOIN_EARLY_MINUTES} minutes before your start time.",
+         "Allow microphone access when your browser asks. A short check tests your microphone, speaker and browser.",
+         "Find a quiet place with a stable internet connection.",
+         "Once you join, the interviewer will ask questions out loud. Answer by speaking; your answer is sent after you pause."]
+    )
+    adjust = ("Need anything else adjusted? Reply to this email before the interview." if arranged else
+              "Need an adjustment, such as extra time or typing your answers instead of speaking? Reply to this "
+              "email before the interview and we'll arrange it.")
 
     plain_text = f"""Hi {candidate_name},
 
@@ -126,17 +153,15 @@ Interview details
 - Date: {formatted_date}
 - Time: {formatted_time}
 - Duration: about {duration_minutes} minutes
-- Format: AI-led voice interview (you answer out loud)
-- Join link: {room_url}
+- Format: {fmt}
+{arranged_line}- Join link: {room_url}
 
 How to join
-1. Open the link on a laptop or desktop using Chrome or Edge. The room opens {JOIN_EARLY_MINUTES} minutes before your start time.
-2. Allow microphone access when your browser asks.
-3. Find a quiet place with a stable internet connection.
-4. Once you join, the interviewer will ask questions out loud. Answer by speaking; your answer is sent after you pause.
+""" + "\n".join(f"{i}. {step}" for i, step in enumerate(steps, start=1)) + f"""
 
 The session is recorded and transcribed for evaluation. You'll be asked to confirm consent before it starts.
 
+{adjust}
 If you need to reschedule, reply to this email.
 
 Best regards,
@@ -154,20 +179,18 @@ The TalentOps Hiring Team
     <p style="margin:4px 0;"><strong>Date:</strong> {e(formatted_date)}</p>
     <p style="margin:4px 0;"><strong>Time:</strong> {e(formatted_time)}</p>
     <p style="margin:4px 0;"><strong>Duration:</strong> about {duration_minutes} minutes</p>
-    <p style="margin:4px 0;"><strong>Format:</strong> AI-led voice interview</p>
+    <p style="margin:4px 0;"><strong>Format:</strong> {e(fmt)}</p>
+    {f'<p style="margin:4px 0;"><strong>Arranged for you:</strong> {e(", ".join(arranged))}</p>' if arranged else ""}
     <p style="margin:16px 0 0;"><a href="{e(room_url)}" style="display:inline-block;background:#0891b2;color:#fff;text-decoration:none;padding:12px 22px;border-radius:6px;font-weight:600;">Join interview room</a></p>
     <p style="margin:8px 0 0;font-size:13px;color:#64748b;">{e(room_url)}</p>
   </div>
   <h4 style="margin-bottom:4px;">Before you join</h4>
   <ul style="margin-top:4px;">
-    <li>Use Chrome or Edge on a laptop or desktop. The room opens {JOIN_EARLY_MINUTES} minutes early.</li>
-    <li>Allow microphone access when prompted.</li>
-    <li>Find a quiet place with a stable connection.</li>
-    <li>The interviewer speaks each question; answer out loud and pause when you're done.</li>
+    {"".join(f"<li>{e(step)}</li>" for step in steps)}
   </ul>
   <p style="font-size:13px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:14px;margin-top:24px;">
     The session is recorded and transcribed for evaluation; you'll confirm consent before it starts.
-    To reschedule, reply to this email.<br><br>— The TalentOps Hiring Team
+    {e(adjust)} To reschedule, reply to this email.<br><br>— The TalentOps Hiring Team
   </p>
 </div></body></html>"""
     return subject, html_body, plain_text
@@ -214,15 +237,18 @@ async def _ensure_role(role_title: str, job_description: str) -> str:
     return role_id
 
 
-async def _send_invite_for_room(room_meta: dict[str, Any], room_url: str, rescheduled: bool = False) -> dict[str, Any]:
+async def _send_invite_for_room(room_meta: dict[str, Any], room_url: str, rescheduled: bool = False,
+                                updated: bool = False) -> dict[str, Any]:
     subject, html_body, plain = render_interview_invite_email(
         candidate_name=room_meta.get("candidate_name") or "Candidate",
         role_title=room_meta.get("role_title") or "Open Position",
         slot_iso=room_meta.get("slot_iso") or "",
         room_url=room_url,
         timezone_str=room_meta.get("timezone") or "UTC",
-        duration_minutes=int(room_meta.get("duration_minutes") or DEFAULT_DURATION_MINUTES),
+        duration_minutes=adjustments.length_minutes(room_meta, int(room_meta.get("duration_minutes") or DEFAULT_DURATION_MINUTES)),
         rescheduled=rescheduled,
+        accommodations=adjustments.of(room_meta),
+        updated=updated,
     )
     return await send_email(to=room_meta["candidate_email"], subject=subject, body=plain, html=html_body)
 
@@ -269,6 +295,13 @@ def _room_to_dict(row: dict[str, Any], candidate: dict[str, Any] | None = None) 
         "slot_iso": slot_iso,
         "timezone": meta.get("timezone") or "UTC",
         "duration_minutes": int(meta.get("duration_minutes") or DEFAULT_DURATION_MINUTES),
+        "length_minutes": adjustments.length_minutes(meta, int(meta.get("duration_minutes") or DEFAULT_DURATION_MINUTES)),
+        "accommodations": adjustments.staff_view(meta, int(meta.get("duration_minutes") or DEFAULT_DURATION_MINUTES)),
+        "answer_mode": (meta.get("session") or {}).get("answer_mode"),
+        "typed_reason": (meta.get("session") or {}).get("typed_reason"),
+        "typed_answers": sum(1 for t in (meta.get("session") or {}).get("transcript") or []
+                             if t.get("speaker") == "candidate" and t.get("mode") == "typed"),
+        "preflight": meta.get("preflight"),
         "template": meta.get("template") or "qa",
         "status": _display_status(row, meta, window),
         "invite_status": meta.get("invite_status"),
@@ -310,8 +343,11 @@ async def schedule_interview(
     application_id: str | None = None,
     template: str | None = None,
     ai_policy: str | None = None,
+    accommodations: dict[str, Any] | None = None,
+    scheduled_by: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """HR schedules an interview: create interview + room, then email the candidate."""
+    """HR schedules an interview: create interview + room, then email the candidate. `accommodations`:
+    extra time and typed answers, if the candidate asked for them (app/rooms/accommodations.py)."""
     candidate = await _get_candidate(candidate_id)
     candidate_email = (candidate.get("email") or "").strip()
     if not candidate_email or "@" not in candidate_email:
@@ -334,6 +370,7 @@ async def schedule_interview(
                          f"{stages.missing_text(stages.missing_capabilities(template))}, which isn't built yet. "
                          "Choose another format.")
     duration_minutes = max(5, min(int(stages.duration_of(template, duration_minutes) or DEFAULT_DURATION_MINUTES), 180))
+    arranged = adjustments.clean(accommodations)
     # The AI assistant's mode in the coding stages (app/workspace/assistant.py); formats without one ignore it.
     if ai_policy is not None and ai_policy not in stages.CHOOSABLE_AI_POLICIES:
         raise ValueError(f"Unknown assistant mode: {ai_policy}. Choose pair, explain or off.")
@@ -405,6 +442,8 @@ async def schedule_interview(
         "kit": kit,
         "job_id": job["id"] if job else None,
     }
+    if arranged:
+        metadata["accommodations"] = _stamped(arranged, scheduled_by)
     if application_id:
         metadata["application_id"] = application_id
 
@@ -551,6 +590,51 @@ async def resend_invite(room_id: str) -> dict[str, Any]:
     return {"status": "resent", "interview": _room_to_dict(row), "email": email_record}
 
 
+def _stamped(arranged: dict[str, Any], user: dict[str, Any] | None) -> dict[str, Any]:
+    return {**arranged, "set_at": _now().isoformat(),
+            "set_by": {"name": (user or {}).get("name") or "A recruiter", "role": (user or {}).get("role")}}
+
+
+async def set_accommodations(room_id: str, accommodations: dict[str, Any] | None, user: dict[str, Any] | None = None,
+                             notify: bool = True) -> dict[str, Any]:
+    """Set or change the candidate's accommodations, until the interview starts (None clears them). With
+    `notify`, the candidate gets the updated invitation."""
+    row = await _load_room_row(room_id)
+    meta = dict(row.get("metadata") or {})
+    if meta.get("cancelled") or row.get("status") not in ("SCHEDULED", "WAITING") or (meta.get("session") or {}).get("state"):
+        raise ValueError("Accommodations can only be changed before the interview starts.")
+    arranged = adjustments.clean(accommodations)
+    patch = {"accommodations": _stamped(arranged, user) if arranged else None}
+    meta.update(patch)
+    email_record: dict[str, Any] = {"status": "skipped"}
+    if notify and meta.get("candidate_email"):
+        email_record = await _send_invite_for_room(meta, row["room_url"], updated=True)
+        patch.update(invite_status=email_record.get("status"), invite_error=email_record.get("error", ""))
+    from app.rooms.room_manager import room_manager
+    await room_manager.update_metadata(room_id, patch)
+    row["metadata"] = {**meta, **patch}
+    log_event(run_id=meta.get("run_id") or room_id, source="interview_scheduler", event_type="accommodations_set",
+              payload={"room_id": room_id, "labels": adjustments.labels(arranged), "notified": email_record.get("status")})
+    return {"status": "updated", "interview": _room_to_dict(row), "email": email_record}
+
+
+def _ai_rules(meta: dict[str, Any]) -> dict[str, Any] | None:
+    """The AI assistant's rules in the coding exercise, for the lobby: the mode, the messages and the
+    hypothesis gate, as the exercise will apply them (app/workspace/assistant.py). None without one."""
+    from app.rooms import stages
+    flow = stages.build(stages.resolve(meta.get("template")), int(meta.get("duration_minutes") or DEFAULT_DURATION_MINUTES),
+                        meta.get("ai_policy"))
+    fix = next((s for s in flow["stages"] if s["type"] == "fix"), None)
+    if fix is None:
+        return None
+    try:
+        from app.workspace import assistant
+        return assistant.resolve_policy(meta.get("task_id") or "", fix.get("ai_policy"))
+    except Exception as exc:                     # a task no longer in the bank: say nothing rather than guess
+        logger.warning("The assistant's rules for %s couldn't be read: %s", meta.get("task_id"), exc)
+        return None
+
+
 async def public_room_info(room_id: str) -> dict[str, Any]:
     """Candidate-safe room details for the lobby (no scores, no internal notes)."""
     row = await _load_room_row(room_id)
@@ -562,14 +646,17 @@ async def public_room_info(room_id: str) -> dict[str, Any]:
         "slot_iso": meta.get("slot_iso"),
         "timezone": meta.get("timezone") or "UTC",
         "duration_minutes": int(meta.get("duration_minutes") or DEFAULT_DURATION_MINUTES),
+        "length_minutes": adjustments.length_minutes(meta, int(meta.get("duration_minutes") or DEFAULT_DURATION_MINUTES)),
+        "accommodations": adjustments.public(meta),
         "status": "CANCELLED" if meta.get("cancelled") else row.get("status"),
         "join_window": join_window(meta, row.get("status") or "SCHEDULED"),
         "stages": [{"type": s["type"], "label": s["candidate_label"], "minutes": s["minutes"]}
                    for s in _planned_stages(meta)],
+        "ai_rules": _ai_rules(meta),
     }
 
 
 def _planned_stages(meta: dict[str, Any]) -> list[dict[str, Any]]:
     from app.rooms import stages
     return stages.planned(meta.get("template"), int(meta.get("duration_minutes") or DEFAULT_DURATION_MINUTES),
-                          meta.get("ai_policy"))
+                          meta.get("ai_policy"), adjustments.factor(meta))

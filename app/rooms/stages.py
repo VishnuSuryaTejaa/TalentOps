@@ -13,6 +13,8 @@ Rules (docs/INTERVIEW_V2_PLAN.md §4, "Stage rules"):
   - Work stages (Fix, Build, Read) are ladders: item 2 unlocks when item 1 is done or its time box
     ends, and how far the candidate gets is recorded.
   - Every transition is logged with its reason.
+  - A candidate's extra time (an accommodation) multiplies every budget, so the time boxes too;
+    ``minutes_of()`` still gives the minutes without it, which is what the questions are planned for.
 
 Conversation stages (Talk, Defend, Close) are advanced by the interview engine at turn boundaries,
 so an answer is never cut off mid-sentence; work stages are advanced here, by ``tick()``.
@@ -30,6 +32,7 @@ DEFAULT_TEMPLATE = "qa"
 DEFAULT_MINUTES = 30
 MIN_STAGE_SEC = 60            # a stage that starts late still gets at least this long (or its budget, if shorter)
 FLEX_FIXED_SHARE = 0.15       # in a flexible-length template, fixed stages take at most this share of the time
+MAX_TIME_FACTOR = 2.0         # the most extra time an accommodation gives: double (app/rooms/accommodations.py)
 
 AI_POLICIES = {
     "off": "No assistant",
@@ -207,9 +210,10 @@ def resolve(template_id: str | None) -> str:
     return wanted if is_available(wanted) else DEFAULT_TEMPLATE
 
 
-def planned(template_id: str | None, duration_min: int | None, ai_policy: str | None = None) -> list[dict[str, Any]]:
+def planned(template_id: str | None, duration_min: int | None, ai_policy: str | None = None,
+            time_factor: float = 1.0) -> list[dict[str, Any]]:
     """The stages an interview will have, before it starts (for the lobby and observers)."""
-    return timeline(build(resolve(template_id), duration_min, ai_policy))
+    return timeline(build(resolve(template_id), duration_min, ai_policy, time_factor))
 
 
 def duration_of(template_id: str, requested_min: int | None) -> int:
@@ -239,13 +243,19 @@ def catalog(duration_min: int | None = None) -> list[dict[str, Any]]:
 
 # ── building and starting ───────────────────────────────────────────────────
 
-def build(template_id: str, duration_min: int | None = None, ai_policy: str | None = None) -> dict[str, Any]:
+def build(template_id: str, duration_min: int | None = None, ai_policy: str | None = None,
+          time_factor: float = 1.0) -> dict[str, Any]:
     """The stage plan for one interview (not started yet). `ai_policy` is the assistant mode chosen when
-    the interview was scheduled; it applies to the work stages it makes stricter (stage_policy)."""
+    the interview was scheduled; it applies to the work stages it makes stricter (stage_policy).
+    `time_factor` is the candidate's extra time (app/rooms/accommodations.py): every stage's clock, and so
+    each ticket's time box, runs that much longer."""
     if template_id not in TEMPLATES:
         raise ValueError(f"Unknown interview format: {template_id}")
     if ai_policy is not None and ai_policy not in CHOOSABLE_AI_POLICIES:
         raise ValueError(f"Unknown assistant mode: {ai_policy}")
+    time_factor = float(time_factor or 1)
+    if not 1 <= time_factor <= MAX_TIME_FACTOR:
+        raise ValueError(f"Extra time must be between 1 and {MAX_TIME_FACTOR:g} times the format's length.")
     t = TEMPLATES[template_id]
     specs = t["stages"]
     seen: dict[str, int] = {}
@@ -257,7 +267,7 @@ def build(template_id: str, duration_min: int | None = None, ai_policy: str | No
         stage: dict[str, Any] = {
             "id": sid, "type": typ, "label": kind["label"], "candidate_label": kind["candidate_label"],
             "mode": kind["mode"], "ai_policy": spec.get("ai_policy") or kind["ai_policy"], "scored": kind["scored"],
-            "budget_s": minutes * 60, "status": "pending", "started_at": None, "deadline": None,
+            "budget_s": int(round(minutes * 60 * time_factor)), "status": "pending", "started_at": None, "deadline": None,
             "ended_at": None, "end_reason": None, "carry_s": 0,
         }
         if kind["mode"] == "work":
@@ -268,7 +278,7 @@ def build(template_id: str, duration_min: int | None = None, ai_policy: str | No
         stages.append(stage)
     return {"version": VERSION, "template": template_id, "name": t["name"],
             "total_s": sum(s["budget_s"] for s in stages), "started_at": None, "deadline": None,
-            "index": -1, "stages": stages, "log": []}
+            "index": -1, "stages": stages, "log": [], **({"time_factor": time_factor} if time_factor > 1 else {})}
 
 
 def _log(state: dict[str, Any], at: dt.datetime, event: str, stage: dict[str, Any] | None = None, **data: Any) -> None:
@@ -330,8 +340,10 @@ def total_left(state: dict[str, Any] | None, now: dt.datetime) -> int | None:
 
 
 def minutes_of(state: dict[str, Any], stage_type: str) -> int:
-    """Planned minutes of all stages of this type (e.g. how long the Talk part is)."""
-    return sum(s["budget_s"] for s in state["stages"] if s["type"] == stage_type) // 60
+    """Planned minutes of all stages of this type (e.g. how long the Talk part is), without the candidate's
+    extra time: what the questions are planned for. Extra time gives more time for the same questions."""
+    seconds = sum(s["budget_s"] for s in state["stages"] if s["type"] == stage_type)
+    return int(seconds / float(state.get("time_factor") or 1)) // 60
 
 
 def has_stage(state: dict[str, Any] | None, stage_type: str) -> bool:

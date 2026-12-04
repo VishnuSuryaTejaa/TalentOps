@@ -33,6 +33,7 @@ function checkedParts(checks = {}) {
     parts.push('pastes and typing speed in the editor');
     parts.push(`strong code they couldn’t explain (${checks.explanation ? 'checked' : 'once the evaluation is done'})`);
   }
+  if (checks.typed_answers) parts.push(`pastes into their ${checks.typed_answers} typed answer${checks.typed_answers === 1 ? '' : 's'}`);
   return parts;
 }
 
@@ -47,7 +48,7 @@ function Items({ flag, replayBase, t0, onShowAnswer }) {
               ? <ReplayLink base={replayBase} moment={{ at: item.at_ms, ...(item.file ? { file: item.file } : {}) }} t0={t0} label={item.text} />
               : <span>{item.text}</span>}
             {item.turn != null && (
-              <span className="inline-flex items-center gap-1 text-[11.5px] text-slate-500">question on screen <AnswerChip turn={item.turn} onShow={onShowAnswer} /></span>
+              <span className="inline-flex items-center gap-1 text-[11.5px] text-slate-500">{item.answer ? 'the answer' : 'question on screen'} <AnswerChip turn={item.turn} onShow={onShowAnswer} /></span>
             )}
           </li>
         ))}

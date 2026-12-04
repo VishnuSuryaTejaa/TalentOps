@@ -1,11 +1,40 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Copy, Check, ExternalLink, Mail, CalendarClock, XCircle, Square, MoreHorizontal, Eye } from 'lucide-react';
+import { Copy, Check, ExternalLink, Mail, CalendarClock, XCircle, Square, MoreHorizontal, Eye, Accessibility } from 'lucide-react';
 import { api } from '../lib/api';
 import { Link } from '../lib/router';
 import { Modal, Notice, StatusBadge, DecisionBadge, RecommendationBadge, Spinner, formatDateTime, relativeTime } from './ui';
 
 const BROWSER_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 const DURATIONS = [15, 20, 30, 45, 60];
+// Accommodations (app/rooms/accommodations.py): extra time stretches every stage's clock, not the interview.
+const EXTRA_TIME = [['', 'No extra time'], ['1.25', '25% extra time'], ['1.5', '50% extra time'], ['2', 'Double time']];
+
+/** The accommodations part of a form: extra time, typed answers and a note for the hiring team. */
+function AdjustmentFields({ value, onChange, minutes, idPrefix = 'a' }) {
+  const set = (k) => (e) => onChange({ ...value, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
+  const factor = Number(value.extra_time) || 1;
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div>
+        <label htmlFor={`${idPrefix}-extra`} className="label">Extra time</label>
+        <select id={`${idPrefix}-extra`} className="input" value={value.extra_time || ''} onChange={set('extra_time')}>
+          {EXTRA_TIME.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
+        {factor > 1 && minutes ? <p className="text-xs text-slate-500 mt-1.5">The interview runs about {Math.ceil(minutes * factor)} minutes, with the same questions.</p> : null}
+      </div>
+      <label className="flex items-start gap-2 text-sm text-slate-700 sm:mt-7">
+        <input type="checkbox" className="w-4 h-4 mt-0.5 accent-brand-600" checked={Boolean(value.typed_answers)} onChange={set('typed_answers')} />
+        <span>Typed answers <span className="block text-xs text-slate-500">They type instead of speaking. The questions are still spoken and shown.</span></span>
+      </label>
+      <div className="sm:col-span-2">
+        <label htmlFor={`${idPrefix}-note`} className="label">Note for the hiring team <span className="font-normal text-slate-400">(optional, not shown to the candidate)</span></label>
+        <input id={`${idPrefix}-note`} className="input" maxLength={300} placeholder="e.g. Asked for extra time by email" value={value.note || ''} onChange={set('note')} />
+      </div>
+    </div>
+  );
+}
+
+const adjustmentsBody = (a) => ({ extra_time: a.extra_time ? Number(a.extra_time) : null, typed_answers: Boolean(a.typed_answers), note: (a.note || '').trim() });
 
 function pad(n) { return String(n).padStart(2, '0'); }
 export function toLocalInput(date) {
@@ -88,7 +117,7 @@ export function ScheduleModal({ open, onClose, onScheduled, candidateId: presetC
 
   useEffect(() => {
     if (!open) return;
-    setForm({ candidateId: presetCandidate, roleTitle: presetRole, jd: presetJd, slot: defaultSlot(), duration: 30, tz: BROWSER_TZ, sendInvite: true, template: 'qa' });
+    setForm({ candidateId: presetCandidate, roleTitle: presetRole, jd: presetJd, slot: defaultSlot(), duration: 30, tz: BROWSER_TZ, sendInvite: true, template: 'qa', adjust: {} });
     setError(''); setResult(null); setKit(undefined);
     api('/api/candidates').then(d => setCandidates(d.candidates || [])).catch(() => setCandidates([]));
     if (jobId) api(`/api/jobs/${jobId}/kit`).then(d => setKit(d.kit)).catch(() => setKit(null));
@@ -118,6 +147,7 @@ export function ScheduleModal({ open, onClose, onScheduled, candidateId: presetC
         timezone: form.tz, role_title: form.roleTitle.trim(), job_description: (form.jd || '').trim(),
         run_id: runId || null, send_invite: form.sendInvite, application_id: applicationId || null,
         template: form.template || 'qa', ai_policy: format?.assistant ? (form.aiPolicy || 'pair') : null,
+        accommodations: adjustmentsBody(form.adjust || {}),
       } });
       setResult(d);
       onScheduled?.(d);
@@ -131,7 +161,8 @@ export function ScheduleModal({ open, onClose, onScheduled, candidateId: presetC
         <div className="space-y-4">
           <p className="text-sm text-slate-600">
             <span className="font-medium text-slate-900">{result.interview.candidate_name}</span> · {result.interview.role_title}<br />
-            {formatDateTime(result.interview.slot_iso)} · {result.interview.duration_minutes} minutes
+            {formatDateTime(result.interview.slot_iso)} · {result.interview.length_minutes || result.interview.duration_minutes} minutes
+            {result.interview.accommodations?.labels?.length ? <><br />Arranged: {result.interview.accommodations.labels.join(', ')}</> : null}
           </p>
           {outcome && <Notice tone={outcome.tone}>{outcome.text}</Notice>}
           <div>
@@ -230,6 +261,12 @@ export function ScheduleModal({ open, onClose, onScheduled, candidateId: presetC
             <p className="text-xs text-slate-500 mt-1.5">Interviews that aren't for a job post use the general interview kit: the same questions on experience, problem solving, ownership, communication and learning for everyone.</p>
           </div>
         )}
+        <details className="sm:col-span-2 border border-slate-200 px-4 py-3" open={Boolean(form.adjust?.extra_time || form.adjust?.typed_answers)}>
+          <summary className="cursor-pointer text-sm font-medium text-slate-800">Adjustments for the candidate <span className="font-normal text-slate-500">(optional)</span></summary>
+          <p className="text-xs text-slate-500 mt-1.5 mb-3">If the candidate asked for an accommodation. You can also set these later, until the interview starts; the invitation tells candidates to reply to ask for one.</p>
+          <AdjustmentFields value={form.adjust || {}} onChange={(adjust) => setForm(f => ({ ...f, adjust }))}
+            minutes={format && !format.flexible ? format.minutes : Number(form.duration) || 30} idPrefix="s" />
+        </details>
         <label className="sm:col-span-2 flex items-center gap-2 text-sm text-slate-700">
           <input type="checkbox" className="w-4 h-4 accent-brand-600" checked={Boolean(form.sendInvite)} onChange={set('sendInvite')} />
           Email the invitation to the candidate
@@ -279,19 +316,72 @@ export function RescheduleModal({ interview, onClose, onDone }) {
   );
 }
 
+/* ── accommodations dialog ──────────────────────────────────────────────── */
+export function AdjustmentsModal({ interview, onClose, onDone }) {
+  const [value, setValue] = useState(() => {
+    const a = interview.accommodations || {};
+    return { extra_time: a.extra_time ? String(a.extra_time) : '', typed_answers: Boolean(a.typed_answers), note: a.note || '' };
+  });
+  const [notify, setNotify] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const submit = async () => {
+    setBusy(true); setError('');
+    try {
+      const d = await api(`/api/interviews/${interview.room_id}/accommodations`, { method: 'POST', body: { ...adjustmentsBody(value), notify } });
+      onDone?.(d);
+    } catch (e) { setError(e.message); } finally { setBusy(false); }
+  };
+  return (
+    <Modal open title={`Adjustments for ${interview.candidate_name}`} onClose={onClose}
+      footer={<>
+        <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+        <button type="button" className="btn btn-primary" onClick={submit} disabled={busy}>{busy && <Spinner size={16} className="text-white" />} Save adjustments</button>
+      </>}>
+      <div className="space-y-4">
+        {error && <Notice tone="error">{error}</Notice>}
+        <p className="text-sm text-slate-600">Accommodations apply to this interview only. Typed and spoken answers are rated the same way, and extra time gives more time for the same questions.</p>
+        <AdjustmentFields value={value} onChange={setValue} minutes={interview.duration_minutes} idPrefix="m" />
+        <label className="flex items-center gap-2 text-sm text-slate-700">
+          <input type="checkbox" className="w-4 h-4 accent-brand-600" checked={notify} onChange={e => setNotify(e.target.checked)} />
+          Email the candidate the updated invitation
+        </label>
+      </div>
+    </Modal>
+  );
+}
+
 /* ── interview row actions (recruiter) ──────────────────────────────────── */
+const MENU_HEIGHT = 200;   // the actions menu at its tallest (five items), for choosing whether it opens up or down
+
 export function RecruiterActions({ iv, onChanged, onMessage }) {
   const [busy, setBusy] = useState(false);
-  const [menu, setMenu] = useState(false);
+  const [menu, setMenu] = useState(null);   // where the open menu sits (fixed, so the table's scroll box can't clip it)
   const [rescheduling, setRescheduling] = useState(false);
+  const [adjusting, setAdjusting] = useState(false);
   const upcoming = iv.status === 'SCHEDULED' || iv.status === 'WAITING';
   const rebookable = upcoming || iv.status === 'MISSED';
 
   const run = async (fn, confirmText) => {
     if (confirmText && !window.confirm(confirmText)) return;
-    setBusy(true); setMenu(false);
+    setBusy(true); setMenu(null);
     try { const r = await fn(); onMessage?.(r); onChanged?.(); } catch (e) { onMessage?.({ tone: 'error', text: e.message }); } finally { setBusy(false); }
   };
+
+  const toggleMenu = (e) => {
+    if (menu) { setMenu(null); return; }
+    const r = e.currentTarget.getBoundingClientRect();
+    const below = window.innerHeight - r.bottom;
+    setMenu({ right: Math.max(8, window.innerWidth - r.right),
+      ...(below < MENU_HEIGHT && r.top > below ? { bottom: window.innerHeight - r.top + 4 } : { top: r.bottom + 4 }) });
+  };
+  useEffect(() => {            // a fixed menu would float away from its row: close it on scroll or resize
+    if (!menu) return undefined;
+    const close = () => setMenu(null);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => { window.removeEventListener('scroll', close, true); window.removeEventListener('resize', close); };
+  }, [menu]);
 
   return (
     <div className="flex items-center gap-1.5 justify-end">
@@ -307,15 +397,16 @@ export function RecruiterActions({ iv, onChanged, onMessage }) {
       )}
       {rebookable && (
         <div className="relative">
-          <button type="button" className="btn btn-ghost btn-sm" aria-label="More actions" aria-expanded={menu} onClick={() => setMenu(m => !m)}><MoreHorizontal size={16} /></button>
+          <button type="button" className="btn btn-ghost btn-sm" aria-label="More actions" aria-expanded={!!menu} onClick={toggleMenu}><MoreHorizontal size={16} /></button>
           {menu && (
             <>
-              <div className="fixed inset-0 z-10" onClick={() => setMenu(false)} />
-              <div className="absolute right-0 mt-1 w-48 card py-1 z-20 shadow-lg">
+              <div className="fixed inset-0 z-10" onClick={() => setMenu(null)} />
+              <div className="fixed w-48 card py-1 z-20 shadow-lg" style={menu}>
                 {upcoming && <a href={`/interview/${iv.room_id}?as=candidate`} target="_blank" rel="noreferrer" className="flex items-center gap-2 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"><ExternalLink size={14} /> Open candidate view</a>}
                 {upcoming && <button type="button" className="w-full flex items-center gap-2 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
                   onClick={() => run(async () => { const d = await api(`/api/interviews/${iv.room_id}/resend-invite`, { method: 'POST' }); return emailOutcome(d.email) || { tone: 'success', text: 'Invitation resent.' }; })}><Mail size={14} /> Resend invitation</button>}
-                <button type="button" className="w-full flex items-center gap-2 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50" onClick={() => { setMenu(false); setRescheduling(true); }}><CalendarClock size={14} /> Reschedule</button>
+                <button type="button" className="w-full flex items-center gap-2 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50" onClick={() => { setMenu(null); setRescheduling(true); }}><CalendarClock size={14} /> Reschedule</button>
+                {upcoming && <button type="button" className="w-full flex items-center gap-2 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50" onClick={() => { setMenu(null); setAdjusting(true); }}><Accessibility size={14} /> Adjustments</button>}
                 <button type="button" className="w-full flex items-center gap-2 px-3 py-2 text-sm text-rose-600 hover:bg-rose-50"
                   onClick={() => run(async () => { const d = await api(`/api/interviews/${iv.room_id}/cancel`, { method: 'POST', body: { notify: true } }); return { tone: 'success', text: d.email?.status === 'sent' ? 'Interview cancelled and the candidate was notified.' : 'Interview cancelled.' }; },
                     `Cancel the interview with ${iv.candidate_name}? They'll be emailed if email is set up.`)}><XCircle size={14} /> Cancel interview</button>
@@ -326,6 +417,8 @@ export function RecruiterActions({ iv, onChanged, onMessage }) {
       )}
       <RescheduleModal interview={rescheduling ? iv : null} onClose={() => setRescheduling(false)}
         onDone={(d) => { setRescheduling(false); onMessage?.(emailOutcome(d.email) || { tone: 'success', text: 'Interview rescheduled.' }); onChanged?.(); }} />
+      {adjusting && <AdjustmentsModal interview={iv} onClose={() => setAdjusting(false)}
+        onDone={(d) => { setAdjusting(false); onMessage?.(emailOutcome(d.email) || { tone: 'success', text: 'Adjustments saved.' }); onChanged?.(); }} />}
     </div>
   );
 }
@@ -357,7 +450,8 @@ export function InterviewTable({ interviews, mode = 'recruiter', onChanged, onMe
               <td className="px-3 py-3 hidden md:table-cell text-slate-600">{iv.role_title}</td>
               <td className="px-3 py-3 whitespace-nowrap">
                 <p className="text-slate-900">{formatDateTime(iv.slot_iso)}</p>
-                <p className="text-xs text-slate-500">{iv.slot_iso ? relativeTime(iv.slot_iso) : ''} · {iv.duration_minutes} min</p>
+                <p className="text-xs text-slate-500">{iv.slot_iso ? relativeTime(iv.slot_iso) : ''} · {iv.length_minutes || iv.duration_minutes} min</p>
+                {iv.accommodations?.labels?.length ? <p className="text-xs text-signal-600 mt-0.5">{iv.accommodations.labels.join(' · ')}</p> : null}
               </td>
               <td className="px-3 py-3">
                 <StatusBadge status={iv.status} />

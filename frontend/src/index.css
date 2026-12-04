@@ -200,3 +200,5 @@ table tbody tr { transition: background-color .15s ease; }
 
 /* The replay's line a report linked to (ReplayEditor). */
 .replay-focus-line { background: rgba(232, 100, 58, 0.16); box-shadow: inset 2px 0 0 #e8643a; }
+/* Lines the candidate just changed, in the observer's live view (LiveEditor). */
+.live-change-line { background: rgba(91, 124, 255, 0.16); box-shadow: inset 2px 0 0 #7f98ff; }

@@ -99,6 +99,77 @@ def test_verify_proves_every_saved_version_even_while_typing_continues():
     assert not check["faithful"] and check["matched"] == 2 and check["mismatches"][0]["path"] == "a.py"
 
 
+# ── polling for what's new (the observer's live mirror, build item 16) ──────
+
+def test_a_poll_gets_only_what_was_written_since_its_cursor(monkeypatch):
+    import json
+
+    from app.services import doc_store
+    from app.workspace import assistant
+    t0 = dt.datetime(2026, 12, 4, 10, 0, tzinfo=dt.timezone.utc)
+    clock = {"now": t0}
+    monkeypatch.setattr(doc_store, "_now", lambda: clock["now"].isoformat())
+
+    def at(seconds, write):
+        clock["now"] = t0 + dt.timedelta(seconds=seconds)
+        write()
+    at(0, lambda: events.record_batch("iv", "room-live", "browser01", 1, 1000, [{"type": "open", "t": 900, "path": "a.py"}]))
+    at(5, lambda: events.record_batch("iv", "room-live", "browser01", 2, 6000, [edit(5900, "a.py", 2, 0, 0, "x")]))
+    at(8, lambda: events.record_server("iv", "room-live", {"type": "tests", "passed": 1}))
+    at(9, lambda: doc_store.put_doc(assistant.COLLECTION, "iv:room-live:A0002", {"id": "iv:room-live:A0002", "n": 2}))
+    at(1, lambda: doc_store.put_doc(assistant.COLLECTION, "iv:room-live:A0001", {"id": "iv:room-live:A0001", "n": 1}))
+    since = t0 + dt.timedelta(seconds=3)
+    assert len(events.documents("iv", "room-live")) == 3
+    assert [d.get("seq", "server") for d in events.documents("iv", "room-live", since)] == [2, "server"]
+    assert [x["n"] for x in assistant.exchanges(("iv", "room-live"), since)] == [2]
+    assert [x["n"] for x in assistant.exchanges(("iv", "room-live"))] == [1, 2]
+    # A batch sent again, or an exchange whose suggested change was decided, counts as written again.
+    at(12, lambda: events.record_batch("iv", "room-live", "browser01", 1, 1000, [{"type": "open", "t": 900, "path": "a.py"}]))
+    assert [d.get("seq", "server") for d in events.documents("iv", "room-live", t0 + dt.timedelta(seconds=10))] == [1]
+    # A time in any zone means the same moment.
+    india = dt.timezone(dt.timedelta(hours=5, minutes=30))
+    assert len(events.documents("iv", "room-live", (t0 + dt.timedelta(seconds=3)).astimezone(india))) == 3
+    # A document stored before write times were kept is always sent: seen twice, never missed.
+    path = settings.DOCUMENTS_FILE
+    with open(path) as f:
+        data = json.load(f)
+    data[settings.data_namespace]["__written_at__"][events.COLLECTION].pop("iv:room-live:c:browser01:000002")
+    with open(path, "w") as f:
+        json.dump(data, f)
+    assert len(events.documents("iv", "room-live", t0 + dt.timedelta(seconds=10))) == 2
+    events.delete_all("iv", "room-live")
+    assistant.delete_all(("iv", "room-live"))
+    with open(path) as f:
+        written = json.load(f)[settings.data_namespace]["__written_at__"]
+    assert not any(k.startswith("iv:room-live:") for k in {**written[events.COLLECTION], **written[assistant.COLLECTION]})
+
+
+def test_on_supabase_a_poll_filters_on_updated_at():
+    from app.services import doc_store
+    calls = []
+
+    class Query:
+        def __getattr__(self, name):
+            def chain(*args):
+                calls.append((name, args))
+                return self
+            return chain
+
+        def execute(self):
+            return type("Result", (), {"data": [{"id": "iv:r1:s:1", "data": {"id": "iv:r1:s:1"}}]})()
+
+    class Client:
+        def table(self, name):
+            return Query()
+    store = doc_store._SupabaseBackend(Client(), "dev")
+    india = dt.timezone(dt.timedelta(hours=5, minutes=30))
+    assert store.list_prefix("session_events", "iv:r1:", dt.datetime(2026, 12, 4, 10, 0, tzinfo=india)) == [{"id": "iv:r1:s:1"}]
+    assert ("gte", ("updated_at", "2026-12-04T04:30:00Z")) in calls and ("like", ("id", "iv:r1:%")) in calls
+    calls.clear()
+    store.list_prefix("session_events", "iv:r1:")
+    assert not any(name == "gte" for name, _ in calls)
+
+
 # ── through the API ──────────────────────────────────────────────────────────
 
 @pytest.fixture

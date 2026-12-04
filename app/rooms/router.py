@@ -2,8 +2,9 @@
 
 Candidate (no account — the unguessable room id is the capability):
   GET  /api/rooms/{room_id}/public            lobby info + join window
-  POST /api/rooms/{room_id}/session/start     consent → greeting + first question (or resume)
-  POST /api/rooms/{room_id}/session/answer    {turn, text} → next question or closing line
+  POST /api/rooms/{room_id}/session/start     {consented, text, preflight, answer_mode} → greeting + first question
+                                              (or resume); the lobby's pre-flight check (app/rooms/accommodations.py)
+  POST /api/rooms/{room_id}/session/answer    {turn, text, mode, pastes} → next question or closing line
   POST /api/rooms/{room_id}/session/end       end early → closing line
   POST /api/rooms/{room_id}/session/evaluate  score the finished interview (idempotent)
   POST /api/rooms/{room_id}/session/continue  after the coding stage: the next prompt
@@ -14,6 +15,7 @@ Candidate (no account — the unguessable room id is the capability):
   GET|POST /api/rooms/{room_id}/workspace/assistant               the AI assistant: the conversation, or ask
   POST /api/rooms/{room_id}/workspace/assistant/hypothesis|patch  a hypothesis; what they did with a suggestion
   GET  /api/rooms/{room_id}/replay                                (staff) the coding stage, to replay any moment
+  GET  /api/rooms/{room_id}/live?since=<cursor>                   (staff) the coding stage as it happens: what's new
   GET  /api/rooms/{room_id}/integrity                             (staff) the integrity flags, live or after
   POST /api/rooms/{room_id}/integrity/{flag_id}                   (staff) {decision, note}: a reviewer's decision
 
@@ -57,11 +59,23 @@ async def get_room_public(room_id: str) -> dict[str, Any]:
 class StartIn(BaseModel):
     consented: bool = False
     text: str = ""
+    preflight: dict[str, Any] | None = None             # what the lobby's checks found
+    answer_mode: Literal["voice", "typed"] = "voice"
+
+
+class PasteIn(BaseModel):
+    """Text pasted (or dropped) into a typed answer: its size and whether it came from this interview."""
+    chars: int = Field(..., ge=0, le=100_000)
+    lines: int = Field(1, ge=0, le=10_000)
+    src: Literal["outside", "interview"] = "outside"
+    how: Literal["paste", "drop"] = "paste"
 
 
 class AnswerIn(BaseModel):
     turn: int = Field(..., ge=1)
     text: str = Field(..., min_length=1, max_length=20000)
+    mode: Literal["voice", "typed"] = "voice"
+    pastes: list[PasteIn] = Field(default_factory=list, max_length=50)
 
 
 class EndIn(BaseModel):
@@ -71,7 +85,8 @@ class EndIn(BaseModel):
 @router.post("/{room_id}/session/start")
 async def session_start(room_id: str, body: StartIn) -> dict[str, Any]:
     try:
-        return await interview_engine.start(room_id, consented=body.consented, consent_text=body.text)
+        return await interview_engine.start(room_id, consented=body.consented, consent_text=body.text,
+                                            preflight=body.preflight, answer_mode=body.answer_mode)
     except interview_engine.SessionError as exc:
         raise _http(exc)
 
@@ -79,7 +94,8 @@ async def session_start(room_id: str, body: StartIn) -> dict[str, Any]:
 @router.post("/{room_id}/session/answer")
 async def session_answer(room_id: str, body: AnswerIn) -> dict[str, Any]:
     try:
-        return await interview_engine.answer(room_id, turn=body.turn, text=body.text)
+        return await interview_engine.answer(room_id, turn=body.turn, text=body.text, mode=body.mode,
+                                             pastes=[p.model_dump() for p in body.pastes])
     except interview_engine.SessionError as exc:
         raise _http(exc)
 
@@ -253,6 +269,16 @@ async def replay_room(room_id: str, summary: bool = False) -> dict[str, Any]:
     """The coding stage for reviewers: the starting files and every event, to rebuild any moment."""
     try:
         return await interview_engine.replay_data(room_id, summary=summary)
+    except interview_engine.SessionError as exc:
+        raise _http(exc)
+
+
+@router.get("/{room_id}/live", dependencies=[Depends(require_roles("recruiter", "hiring_manager"))])
+async def live_workspace(room_id: str, since: str | None = None) -> dict[str, Any]:
+    """The coding stage as it happens, for the observer's live mirror: the starting files and every event
+    batch, then (with the last response's cursor as `since`) only what was written since."""
+    try:
+        return await interview_engine.live_workspace(room_id, since)
     except interview_engine.SessionError as exc:
         raise _http(exc)
 

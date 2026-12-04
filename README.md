@@ -12,8 +12,8 @@ An AI-assisted hiring platform: hiring managers request roles, recruiters publis
 
 | Who | Where | What they can do |
 |---|---|---|
-| **Candidate** (no account) | `/careers`, `/careers/<job>`, `/interview/<room>` | Browse open roles, apply with a resume, get every update by email, take a voice interview from the browser |
-| **Recruiter** | `/recruiter` | Turn hiring requests into job posts (AI can draft the description), publish to the careers site and connected job boards, review AI-screened applications, email candidates (AI drafts, recruiter approves), schedule / reschedule / cancel interviews, try the coding tasks candidates get |
+| **Candidate** (no account) | `/careers`, `/careers/<job>`, `/interview/<room>` | Browse open roles, apply with a resume, get every update by email, take a voice interview from the browser (or type the answers) |
+| **Recruiter** | `/recruiter` | Turn hiring requests into job posts (AI can draft the description), publish to the careers site and connected job boards, review AI-screened applications, email candidates (AI drafts, recruiter approves), schedule / reschedule / cancel interviews, arrange accommodations (extra time, typed answers), try the coding tasks candidates get |
 | **Hiring manager** | `/manager` | Raise hiring requests, review completed interviews (score, AI summary, competencies, full transcript), mark each AI rating as agree / too high / too low, ask questions about an interview, record Advance / Hire / Hold / Reject, fairness view, try the coding tasks |
 | **Admin** | `/admin` | Service health, staff accounts and roles, email and activity log, evaluator health (how closely the AI's ratings agree with people's); can open every other workspace |
 
@@ -30,9 +30,27 @@ An AI-assisted hiring platform: hiring managers request roles, recruiters publis
    - **Replaced:** the earlier Coding screen · 30 min and Coding demo · 15 min had no Defend stage. They can't be scheduled any more, but interviews already booked with them still run.
 
    A private room is created and the invite is emailed. The room opens 15 minutes before the slot.
-5. **Interview**: the candidate checks their microphone, consents to recording and to the integrity checks (see [Integrity](#integrity)), and joins. The AI interviewer speaks each question; the candidate answers out loud. The browser detects the end of each answer and the audio is transcribed (Groq Whisper). The interviewer asks the kit's questions word for word, in order; the resume-based question is adapted to a project on the candidate's resume. After each answer it either asks one follow-up or moves on to the next kit question. It follows up when the answer stayed general, skipped something important or made a claim worth checking, up to the kit's limit per question.
+
+   **Accommodations** (`app/rooms/accommodations.py`): the recruiter can arrange them when scheduling, or later until the interview starts (Interviews → ⋯ → Adjustments, which emails the updated invitation). The invitation tells candidates to reply if they need one.
+   - **Extra time:** 25%, 50% or double. It stretches every stage's clock and every ticket's time box, not the interview: the same questions, follow-ups and stages. The engine makes its time-based choices on the time left divided by the factor, so a candidate with extra time is asked exactly what one without it would be. The invitation, the lobby and the interviewer's greeting give the real length, and the join window stays open for it.
+   - **Typed answers:** the candidate types instead of speaking. The questions are still spoken and shown.
+   - **A note for the hiring team** (why, or what was asked for). The candidate's page never receives it.
+   - **Where staff see them:** the interviews list, the live console (with the pre-flight results) and the report.
+   - **API:**
+     - `POST /api/interviews/schedule` takes `accommodations: {extra_time, typed_answers, note}`.
+     - `POST /api/interviews/{room}/accommodations` changes them until the interview starts (recruiters), with `notify` to email the updated invitation.
+     - The candidate's `POST /api/rooms/{room}/session/start` sends `preflight` and `answer_mode` (`voice` or `typed`). `POST …/session/answer` sends `mode: "typed"` and the answer's `pastes` (sizes and sources only).
+5. **Interview**: first comes the **pre-flight check** in the lobby, which isn't timed:
+   - the microphone, with a level meter, or the note that answers are typed;
+   - a test sound (a chime and a spoken line) that asks whether they heard it;
+   - the browser and the screens: voice support, a second screen, and for coding formats full screen and the window's width;
+   - in coding formats, a one-minute tour of the workspace (tickets, editor, tests, submitting, the AI assistant, the timer);
+   - consent to recording, to the integrity checks (see [Integrity](#integrity)) and to this interview's rules for AI (the assistant's mode and message limit, and no other AI tools or help).
+
+   What it found is sent with the start of the interview and shown to the hiring team. Then the candidate joins. The AI interviewer speaks each question; the candidate answers out loud. The browser detects the end of each answer and the audio is transcribed (Groq Whisper).
+   **Typed answers:** a candidate with the typed-answers accommodation types every answer (⌘ or Ctrl + Enter sends it). One whose microphone can't be used can choose to type in the lobby, and the hiring team sees why. Typed and spoken answers are rated the same way: the judges only see the words, and delivery and accent are never scored. The interviewer asks the kit's questions word for word, in order; the resume-based question is adapted to a project on the candidate's resume. After each answer it either asks one follow-up or moves on to the next kit question. It follows up when the answer stayed general, skipped something important or made a claim worth checking, up to the kit's limit per question.
    While the interviewer decides, a second, smaller model tags the answer's evidence. It records which competencies the answer showed, using quotes that are checked against the transcript, plus claims worth verifying and gaps. Gaps include describing only the team's work, a hypothetical instead of real experience, or going off topic, and they get a follow-up. When time runs short, the remaining questions are reordered so that competencies with no evidence yet come first. A question whose skills were already covered well is still asked, but introduced as such. Each turn is one short HTTP request and the interview state is saved after every turn, so a refresh or dropped connection resumes where the candidate left off.
-   **Observers:** a signed-in recruiter or hiring manager who opens the same link joins as an observer, never as the candidate. They watch the live transcript, can end the interview, and can send notes to the interviewer ("go deeper on their caching work"). A pending note becomes the interviewer's next follow-up, phrased in its own words, and the candidate never sees it. Notes left before the interview starts are used after the first answer. Observers also see:
+   **Observers:** a signed-in recruiter or hiring manager who opens the same link joins as an observer, never as the candidate. They watch the live transcript (and, in coding formats, the candidate's code as they write it), can end the interview, and can send notes to the interviewer ("go deeper on their caching work"). A pending note becomes the interviewer's next follow-up, phrased in its own words, and the candidate never sees it. Notes left before the interview starts are used after the first answer. Observers also see:
    - the interview plan: which kit question is being discussed and what it rates;
    - why each follow-up was asked;
    - an evidence meter showing how well each competency has been measured so far (not how good the candidate is);
@@ -53,7 +71,13 @@ An AI-assisted hiring platform: hiring managers request roles, recruiters publis
 
    **Run tests** runs the visible tests. **Submit fix** checks the open ticket with hidden tests in a separate sandbox. The candidate only learns "fixed", "not yet" or "broke something else". A fixed ticket, or one whose time box ends, opens the next.
 
-   The stage ends when every ticket is fixed, time runs out or the candidate presses I'm done. The candidate's changes are then kept with the interview, their sandbox is deleted, and the interviewer continues with Close. Observers see each ticket, the bug behind it, the test runs, the submissions and the files changed.
+   The stage ends when every ticket is fixed, time runs out or the candidate presses I'm done. The candidate's changes are then kept with the interview, their sandbox is deleted, and the interviewer continues with the questions about their work (Defend) or with Close. Observers see each ticket, the bug behind it, the test runs, the submissions and the files changed.
+
+   **Watching the coding live:** while the candidate codes, observers get a **Their code · live** tab beside the transcript.
+   - It shows a read-only copy of the candidate's editor that updates every 2 seconds. It follows the file they have open, or any file the observer picks, and can show the changes since the start. Changed lines are highlighted for a few seconds.
+   - Beside the code: the last test run or submission, the AI assistant conversation, and what else they did (opening files, leaving the tab, submissions), newest first. The status line says when they last edited and when they're away from the coding tab.
+   - Notes sent while they code are kept for the questions about their work: the Defend plan is built with them.
+   - When the stage ends, the monitor goes back to the transcript, and the tab keeps their final code.
 
    **Close:** the stage invites the candidate's questions (up to three). The interviewer answers only from the job post: it says so when the post doesn't cover something, and it never comments on how the candidate did. This part is never scored.
 6. **Evaluation**: when the interview ends, three independent judges score every competency on the kit's 1–4 scale.
@@ -158,9 +182,10 @@ Changing the code, the tests or the manifest invalidates the proof until the tas
 - `app/workspace/controller.py` runs the stage and its ticket ladder;
 - `app/workspace/grading.py` grades the final code, and `app/services/scoring.py` turns that into ratings;
 - `app/workspace/events.py` keeps the event log and proves each replay;
-- `frontend/src/components/workspace/` holds the editor, the recorder and the replay viewer;
+- `frontend/src/components/workspace/` holds the editor, the recorder, the replay viewer and the observers' live view (`live.js`, `LiveWorkspace.jsx`);
 - the candidate's endpoints are under `/api/rooms/{room}/workspace`, and need the workspace token handed out when the stage opens;
-- reviewers read the replay from `GET /api/rooms/{room}/replay`.
+- reviewers read the replay from `GET /api/rooms/{room}/replay`;
+- observers poll `GET /api/rooms/{room}/live?since=<cursor>` (recruiters and hiring managers). The first call returns the files the candidate started from and every event batch so far. Each later call, with the last response's cursor, returns only the batches and assistant exchanges written since, by their stored write time, plus 10 seconds of overlap for writes still in flight.
 
 ### Final grading
 
@@ -265,6 +290,7 @@ The review page (`/manager/review/<room>`) shows each claim next to the evidence
   - pastes, and pauses of 2 minutes or more, with how long the tab was hidden.
 - **Defend:** each planned question with what a strong answer covers, the facts it cites, and the answers as asked, follow-ups included.
 - **Replay links:** every time on the page opens the replay at that moment (`…/replay?at=<ms>`) and marks it. A changed line opens the diff of the final code at that line (`?file=…&line=…&diff=1`). An assistant exchange opens with that exchange expanded (`?ref=A1`).
+- **Setup and adjustments:** the accommodations arranged (who set them, when, and the note), whether they spoke or typed and why, and what the pre-flight check found. These are facts, never a rating.
 - **Also on the page:** the recommendation with its reasons, the summary, what to validate in the next round and the claims worth checking, the transcript, questions about the interview, and the hiring decision.
 
 ### Integrity
@@ -280,6 +306,7 @@ The interview page and the editor note a few things for the hiring team (`app/ro
     - If a browser refuses full screen, or doesn't answer within 4 seconds, the exercise runs in the window and the report says so.
   - **A second screen:** `screen.isExtended` (Chrome and Edge), checked at the start, every minute and when the displays change. It's flagged medium with how long it was connected. Other browsers can't tell, and the report says that.
   - **Pastes into the editor,** told apart by where the text came from: their own files or the starting code, the tickets, the assistant's replies, or outside the workspace. A paste from outside is flagged from 40 characters: low, and medium from 200 characters or 5 lines.
+  - **Pastes into typed answers:** only the size and where the text came from (this interview's questions and their own earlier answers, or outside it), never the text copied. Text from outside, from 40 characters, is flagged low, and medium from 200 characters or 5 lines. Typing answers is fine; the flag asks a person to compare that answer with the rest of the interview.
   - **Text faster than typing:** 60 characters or more that appeared with no typing or paste, or 150 characters typed within 10 seconds, is flagged medium. Undo, redo and changes applied from the assistant don't count.
   - **The explanation gap:** work the hidden tests rated 3 or more that the Defend answers rated 2 or more points lower. It's the one high flag and the most telling signal, checked once the evaluation is done.
 - **Reviewing:**

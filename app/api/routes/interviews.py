@@ -1,13 +1,23 @@
-"""Interview scheduling API: HR schedules, reschedules, cancels and re-sends interview invites."""
+"""Interview scheduling API: HR schedules, reschedules, cancels and re-sends interview invites, and sets a
+candidate's accommodations (extra time, typed answers) until the interview starts."""
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException
 from app.auth import require_roles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 router = APIRouter(prefix="/api/interviews", tags=["interviews"])
 
 
 # ── HR scheduling ────────────────────────────────────────────────────────────
+
+class AccommodationsIn(BaseModel):
+    """What the candidate asked for (app/rooms/accommodations.py)."""
+    extra_time: float | None = None   # 1.25, 1.5 or 2: every stage's clock runs this much longer
+    typed_answers: bool = False       # they type their answers instead of speaking
+    note: str = Field("", max_length=300)   # for the hiring team only, e.g. what was asked for and why
+
 
 class ScheduleRequest(BaseModel):
     candidate_id: str
@@ -21,6 +31,11 @@ class ScheduleRequest(BaseModel):
     application_id: str | None = None  # job application this interview belongs to
     template: str = "qa"               # interview format (stages); see GET /api/interviews/formats
     ai_policy: str | None = None       # the AI assistant in its coding stages: "pair", "explain" or "off"
+    accommodations: AccommodationsIn | None = None
+
+
+class AccommodationsRequest(AccommodationsIn):
+    notify: bool = True                # email the candidate the updated invitation
 
 
 class RescheduleRequest(BaseModel):
@@ -42,8 +57,8 @@ def _http_error(exc: Exception) -> HTTPException:
     return HTTPException(status_code=500, detail=str(exc))
 
 
-@router.post("/schedule", dependencies=[Depends(require_roles("recruiter"))])
-async def schedule(req: ScheduleRequest):
+@router.post("/schedule")
+async def schedule(req: ScheduleRequest, user: dict[str, Any] = Depends(require_roles("recruiter"))):
     from app.services.interview_scheduler import schedule_interview
     try:
         result = await schedule_interview(
@@ -51,6 +66,7 @@ async def schedule(req: ScheduleRequest):
             timezone_str=req.timezone, role_title=req.role_title, job_description=req.job_description,
             run_id=req.run_id, send_invite=req.send_invite, application_id=req.application_id,
             template=req.template, ai_policy=req.ai_policy,
+            accommodations=req.accommodations.model_dump() if req.accommodations else None, scheduled_by=user,
         )
     except Exception as exc:
         raise _http_error(exc)
@@ -86,6 +102,17 @@ async def reschedule(room_id: str, req: RescheduleRequest):
     from app.services.interview_scheduler import reschedule_interview
     try:
         return await reschedule_interview(room_id, req.slot_iso, req.duration_minutes, req.timezone, req.notify)
+    except Exception as exc:
+        raise _http_error(exc)
+
+
+@router.post("/{room_id}/accommodations")
+async def accommodations(room_id: str, req: AccommodationsRequest,
+                         user: dict[str, Any] = Depends(require_roles("recruiter"))):
+    """Set or change the candidate's accommodations before the interview starts (all off clears them)."""
+    from app.services.interview_scheduler import set_accommodations
+    try:
+        return await set_accommodations(room_id, req.model_dump(exclude={"notify"}), user=user, notify=req.notify)
     except Exception as exc:
         raise _http_error(exc)
 

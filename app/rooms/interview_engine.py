@@ -12,8 +12,9 @@ answer needs a follow-up (at most the kit's limit per question) and phrases it. 
 kit (created before kits existed, or not tied to a job) use the built-in general kit.
 
 Candidate-facing endpoints (the unguessable room id is the capability):
-  POST /api/rooms/{id}/session/start     consent → greeting + first question, or resume
-  POST /api/rooms/{id}/session/answer    {turn, text} → next question, or the closing line
+  POST /api/rooms/{id}/session/start     consent, the pre-flight check and the answer mode → greeting + first
+                                         question, or resume
+  POST /api/rooms/{id}/session/answer    {turn, text, mode, pastes} → next question, or the closing line
   POST /api/rooms/{id}/session/end       candidate ends early → closing line
   POST /api/rooms/{id}/session/evaluate  scores the transcript once the interview has ended
 
@@ -32,7 +33,10 @@ Session document (metadata["session"])
   kit              version, hash, origin and follow-up limit of the frozen kit this interview uses
   decisions        why the interviewer followed up or moved on, turn by turn (shown to observers)
   asked, history   previous questions / {question, answer, qid, kit_q, kind} pairs
-  transcript       [{speaker, text, turn, kind?, kit_q?, qid?, reason?}] shown to the candidate and evaluated
+  transcript       [{speaker, text, turn, kind?, kit_q?, qid?, reason?}] shown to the candidate and evaluated;
+                   a typed answer also has mode "typed" and the pastes into it ({chars, lines, src, how})
+  answer_mode      "voice" or "typed": how the candidate joined; typed_reason says why they type
+                   ("accommodation" or "no_microphone"; app/rooms/accommodations.py)
   started_at, deadline, last_activity, max_questions (= plan length), duration_min, warned
   context          resume, role title, job description and competencies (loaded once)
   processing       {turn, at} while a turn is being generated (guards double submits)
@@ -46,6 +50,10 @@ Session document (metadata["session"])
                    they cite. Defend history and transcript entries carry the probe id ("P1").
   close            {asked}: how many of the candidate's questions the Close stage has answered
 
+Extra time (an accommodation) makes every stage's clock longer (stages.build); the engine's own time-based
+choices (follow-ups, how many Defend questions, whether Close still fits) are made on the time left divided
+by it (_paced), so extra time gives more time for the same interview, not a longer one.
+
 Abandoned interviews (tab closed, no network) are finished lazily: the next time anyone
 looks at the room (HR list, evaluation, the candidate's own link) it is ended and queued
 for evaluation, which then runs on demand.
@@ -58,7 +66,7 @@ import logging
 import re
 from typing import Any
 
-from app.rooms import stages
+from app.rooms import accommodations, stages
 from app.rooms.models import InterviewRoom, RoomStatus
 from app.services import evidence, interview_kits
 from app.rooms.room_manager import load_room_rubric
@@ -146,6 +154,11 @@ def _remaining(session: dict[str, Any]) -> int | None:
     if deadline is None:
         return None
     return max(0, int((deadline - _now()).total_seconds()))
+
+
+def _paced(session: dict[str, Any], seconds: int | None) -> int | None:
+    """Time left as the engine's choices see it: without the candidate's extra time (accommodations.paced)."""
+    return accommodations.paced(seconds, (session.get("stages") or {}).get("time_factor"))
 
 
 def is_stale(session: dict[str, Any]) -> bool:
@@ -304,13 +317,14 @@ def _kit_competencies(meta: dict[str, Any]) -> list[dict[str, Any]]:
     return kit.get("competencies") or []
 
 
-def _stage_plan(template: str | None, duration: int, now: dt.datetime, ai_policy: str | None = None) -> dict[str, Any]:
+def _stage_plan(template: str | None, duration: int, now: dt.datetime, ai_policy: str | None = None,
+                time_factor: float = 1.0) -> dict[str, Any]:
     """The interview's stages, started now. A format this deployment can't run yet (its stages need the
     coding workspace) falls back to the Q&A format with the same length, and says so. `ai_policy` is the
-    assistant mode chosen when scheduling."""
+    assistant mode chosen when scheduling; `time_factor` the candidate's extra time."""
     wanted = template or stages.DEFAULT_TEMPLATE
     chosen = stages.resolve(wanted)
-    flow = stages.build(chosen, duration, ai_policy)   # a fixed-length format keeps its own minutes
+    flow = stages.build(chosen, duration, ai_policy, time_factor)   # a fixed-length format keeps its own minutes
     if chosen != wanted:
         flow["fallback_from"] = wanted
         logger.warning("Interview format %s can't run here (missing %s); using %s", wanted,
@@ -321,7 +335,7 @@ def _stage_plan(template: str | None, duration: int, now: dt.datetime, ai_policy
 def _planned_stages(meta: dict[str, Any]) -> list[dict[str, Any]]:
     """What the stages will be, for observers before the interview starts."""
     return stages.planned(meta.get("template"), int(meta.get("duration_minutes") or DEFAULT_DURATION_MIN),
-                          meta.get("ai_policy"))
+                          meta.get("ai_policy"), accommodations.factor(meta))
 
 
 async def _assess(meta: dict[str, Any], session: dict[str, Any], question: str, answer: str, turn: int) -> dict[str, Any]:
@@ -521,14 +535,14 @@ async def _next_stage(row: dict[str, Any], meta: dict[str, Any], session: dict[s
             if opened is not None:
                 return opened
             continue                                   # the workspace couldn't open: skipped, carry on
-        if nxt["type"] == "defend" and (stages.time_left(flow, _now()) or 0) >= DEFEND_MIN_SEC:
+        if nxt["type"] == "defend" and (_paced(session, stages.time_left(flow, _now())) or 0) >= DEFEND_MIN_SEC:
             opened = await _enter_defend(row, meta, session, turn)
             if opened is not None:
                 return opened
             continue                                   # nothing to defend: skipped, carry on
         stages.complete(flow, _now(), "time_up" if nxt["type"] == "defend" else "not_available")
     now = _now()
-    if nxt is None or (stages.total_left(flow, now) or 0) < CLOSE_MIN_SEC:
+    if nxt is None or (_paced(session, stages.total_left(flow, now)) or 0) < CLOSE_MIN_SEC:
         if nxt is not None:
             stages.end(flow, now, "no_time")
         return await _close(row, meta, session, reason="completed", ended_by="system")
@@ -663,6 +677,35 @@ async def replay_data(room_id: str, summary: bool = False) -> dict[str, Any]:
             "transcript": [t for t in session.get("transcript") or [] if t.get("at")]}
 
 
+LIVE_OVERLAP_S = 10        # each poll also asks again for this much before its cursor: writes still in flight
+
+
+async def live_workspace(room_id: str, since: str | None = None) -> dict[str, Any]:
+    """The coding stage as it happens, for observers (build item 16): the workspace's event batches and
+    the assistant's exchanges, from which the monitor mirrors the candidate's editor. The first call (no
+    `since`) brings the starting files and everything so far. Each later call passes the last `cursor`
+    and gets only what was written since then (with an overlap; the browser keeps one copy of each
+    document), without loading the room. Never changes the interview."""
+    from app.workspace import assistant, events, tasks
+    after = None
+    if since:
+        after = _parse(since)
+        if after is None:
+            raise SessionError(422, "since must be the cursor of the last response.", "bad_since")
+        after -= dt.timedelta(seconds=LIVE_OVERLAP_S)
+    cursor, where, out = _now(), ("iv", str(room_id)), {}
+    if after is None:
+        session = ((await _load_row(room_id)).get("metadata") or {}).get("session") or {}
+        fix = session.get("fix")
+        if not fix:
+            raise SessionError(404, "The coding stage hasn't started.", "no_fix")
+        out["start"] = tasks.workspace_files(fix["task_id"], [t["bug"] for t in fix["tickets"]], require_validated=False)
+    docs = await asyncio.to_thread(events.documents, *where, after)
+    exchanges = await asyncio.to_thread(assistant.exchanges, where, after)
+    return {**out, "cursor": _iso(cursor), "full": after is None, "docs": docs, "exchanges": exchanges,
+            "truncated": len(docs) >= events.LISTING_LIMIT}
+
+
 async def continue_after_fix(room_id: str) -> dict[str, Any]:
     """After the coding stage: the interviewer's next prompt (Defend's first question, or Close), or the
     goodbye. Planning Defend's questions takes a few seconds; a second request meanwhile (the candidate
@@ -738,7 +781,8 @@ async def _enter_defend(row: dict[str, Any], meta: dict[str, Any], session: dict
     notes = await _pending_notes(room_id)
     ctx = session.get("context") or {}
     plan = await probe_planner.plan_probes(record, role_title=ctx.get("role_title", ""),
-                                           seconds=stages.time_left(flow, _now()), guidance=[n["text"] for n in notes])
+                                           seconds=_paced(session, stages.time_left(flow, _now())),
+                                           guidance=[n["text"] for n in notes])
     session["defend"] = {"probes": plan["probes"], "index": 0, "follow_ups_used": 0, "decisions": [], "record": record,
                          **{k: plan.get(k) for k in ("by", "model", "error", "dropped", "planned_at", "latency_ms",
                                                     "used_guidance")}}
@@ -769,7 +813,7 @@ async def _defend_turn(row: dict[str, Any], meta: dict[str, Any], session: dict[
     used = int(d.get("follow_ups_used") or 0)
     probe = probes[idx]
     nxt = probes[idx + 1] if idx + 1 < len(probes) else None
-    remaining = stages.time_left(flow, _now())
+    remaining = _paced(session, stages.time_left(flow, _now()))
     if remaining is not None and remaining <= STOP_WHEN_REMAINING_SEC:
         return await _after_defend(row, meta, session, turn, reason="time_up")
     left = len(probes) - idx - 1
@@ -870,7 +914,7 @@ async def _close_turn(row: dict[str, Any], meta: dict[str, Any], session: dict[s
         stages.complete(flow, now, "candidate_done")
         return await _close(row, meta, session, reason="completed", ended_by="system")
     state["asked"] = int(state.get("asked") or 0) + 1
-    left = stages.time_left(flow, now)
+    left = _paced(session, stages.time_left(flow, now))
     if state["asked"] >= CLOSE_MAX_QUESTIONS or (left is not None and left <= CLOSE_MORE_SEC):
         stages.complete(flow, now, "required_done" if state["asked"] >= CLOSE_MAX_QUESTIONS else "time_up")
         return await _close(row, meta, session, reason="completed", ended_by="system", lead=reply["answer"])
@@ -912,6 +956,7 @@ def _active_payload(session: dict[str, Any], audio: dict[str, str], resumed: boo
         "transcript": session.get("transcript") or [],
         "progress": progress,
         "remaining_seconds": _remaining(session),
+        "answer_mode": session.get("answer_mode") or "voice",
         "stage": stages.current_view(flow, now),
         "stages": stages.timeline(flow, now),
         **({"workspace": {"token": session["fix"]["token"]}}
@@ -1048,7 +1093,11 @@ async def expire_if_stale(row: dict[str, Any]) -> dict[str, Any]:
 
 # ── candidate turns ──────────────────────────────────────────────────────────
 
-async def start(room_id: str, consented: bool, consent_text: str = "") -> dict[str, Any]:
+async def start(room_id: str, consented: bool, consent_text: str = "", preflight: dict[str, Any] | None = None,
+                answer_mode: str = "voice") -> dict[str, Any]:
+    """Consent, then the greeting and the first question (or, for an interview under way, where it was).
+    `preflight` is what the lobby's checks found and `answer_mode` "voice" or "typed"
+    (app/rooms/accommodations.py); both are kept for the hiring team."""
     from app.services.interview_scheduler import join_window
 
     row = await _load_row(room_id)
@@ -1101,8 +1150,10 @@ async def start(room_id: str, consented: bool, consent_text: str = "") -> dict[s
     duration = int(meta.get("duration_minutes") or DEFAULT_DURATION_MIN)
     kit = _room_kit(meta, context)
     meta.setdefault("kit", kit)           # older rooms: record the kit used, so evaluation matches it
-    flow = _stage_plan(meta.get("template"), duration, now, meta.get("ai_policy"))
-    plan = await _build_plan(kit, stages.minutes_of(flow, "talk") or duration, context)
+    flow = _stage_plan(meta.get("template"), duration, now, meta.get("ai_policy"), accommodations.factor(meta))
+    plan = await _build_plan(kit, stages.minutes_of(flow, "talk") or duration, context)   # extra time: the same questions
+    minutes = max(1, -(-int(flow["total_s"]) // 60))     # rounded up, like the lobby's length (accommodations.length_minutes)
+    mode, typed_reason = accommodations.answer_mode(meta, answer_mode)
     session = {
         "state": "ACTIVE", "turn": 1, "asked": [], "history": [], "transcript": [], "warned": False,
         "started_at": _iso(now), "deadline": flow["deadline"], "stages": flow,
@@ -1111,17 +1162,21 @@ async def start(room_id: str, consented: bool, consent_text: str = "") -> dict[s
         "kit": {"version": kit.get("version"), "hash": kit.get("hash"), "origin": kit.get("origin"),
                 "job_id": kit.get("job_id"), "max_follow_ups": int((kit.get("settings") or {}).get("max_follow_ups", 2))},
         "plan": plan, "plan_index": 0, "follow_ups_used": 0, "current_kind": "question", "decisions": [],
+        "answer_mode": mode, **({"typed_reason": typed_reason} if typed_reason else {}),
     }
+    meta["preflight"] = {**accommodations.preflight(preflight), "at": _iso(now)}
     # Notes the hiring team left before the start are used after the first answer: the first
     # question itself is the kit's, the same for every candidate.
     first = plan[0]["asked_text"]
     first_name = (context.get("candidate_name") or "there").split()[0]
     greeting = (
         f"Hi {first_name}, thanks for joining, and welcome. I'm the interviewer for the {context['role_title']} role. "
-        f"We have about {duration} minutes and {len(plan)} main questions, mostly about your own experience, and I "
+        f"We have about {minutes} minutes and {len(plan)} main questions, mostly about your own experience, and I "
         f"might ask a follow-up or two along the way."
         + (" At the end there's time for your questions, too." if stages.has_stage(flow, "close") else "")
-        + f" Take your time with each answer, and just pause when you're done. Ready? Let's start. {first}"
+        + (" Take your time with each answer, and send it when you're done." if mode == "typed" else
+           " Take your time with each answer, and just pause when you're done.")
+        + f" Ready? Let's start. {first}"
     )
     session.update(current_text=greeting, question_text=first, asked=[first],
                    transcript=[{"speaker": "interviewer", "text": greeting, "turn": 1, "kind": "question", "at": _iso(now),
@@ -1131,11 +1186,15 @@ async def start(room_id: str, consented: bool, consent_text: str = "") -> dict[s
     await _append_transcript(room.interview_id, "interviewer", greeting, 1)
     log_event(run_id=meta.get("run_id") or str(room_id), source="interview_engine", event_type="interview_started",
               payload={"room_id": str(room_id), "candidate_id": room.candidate_id, "template": flow["template"],
-                       "kit_hash": kit.get("hash"), "kit_version": kit.get("version"), "questions": len(plan)})
+                       "kit_hash": kit.get("hash"), "kit_version": kit.get("version"), "questions": len(plan),
+                       "answer_mode": mode, "time_factor": flow.get("time_factor")})
     return _active_payload(session, await _speech(greeting))
 
 
-async def answer(room_id: str, turn: int, text: str) -> dict[str, Any]:
+async def answer(room_id: str, turn: int, text: str, mode: str = "voice",
+                 pastes: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """The candidate's answer to the prompt `turn`. `mode` says whether they spoke or typed it; a typed answer
+    brings the text pasted into it ({chars, lines, src, how}; accommodations.pastes) for the integrity monitor."""
     text = (text or "").strip()
     if not text:
         raise SessionError(422, "The answer was empty.", "empty_answer")
@@ -1179,10 +1238,12 @@ async def answer(room_id: str, turn: int, text: str) -> dict[str, Any]:
         kit_ref["probe"] = probes[min(int(session["defend"].get("index") or 0), len(probes) - 1)]["id"]
     if stage:
         kit_ref["stage"] = stage["type"]
-    session.setdefault("history", []).append({"question": question, "answer": text, **kit_ref,
+    typed = {"mode": "typed"} if mode == "typed" else {}
+    pasted = accommodations.pastes(pastes) if typed else []
+    session.setdefault("history", []).append({"question": question, "answer": text, **kit_ref, **typed,
                                               "kind": session.get("current_kind") or "question"})
     session.setdefault("transcript", []).append({"speaker": "candidate", "text": text, "turn": turn, **kit_ref,
-                                                 "at": _iso(_now())})
+                                                 **typed, **({"pastes": pasted} if pasted else {}), "at": _iso(_now())})
     session["last_activity"] = _iso(_now())
     await _append_transcript(row["interview_id"], "candidate", text, turn)
     try:
@@ -1191,7 +1252,7 @@ async def answer(room_id: str, turn: int, text: str) -> dict[str, Any]:
             "candidate_answer_transcript": text,
             "metadata": {"candidate_id": row["candidate_id"], "interview_id": row["interview_id"],
                          "role_id": meta.get("role_id"), "room_id": str(row["room_id"]),
-                         "kind": session.get("current_kind") or "question", **kit_ref,
+                         "kind": session.get("current_kind") or "question", **kit_ref, **typed,
                          "kit_hash": (session.get("kit") or {}).get("hash")},
             "timestamp": _iso(_now()),
         })
@@ -1203,7 +1264,7 @@ async def answer(room_id: str, turn: int, text: str) -> dict[str, Any]:
     if in_defend:
         return await _defend_turn(row, meta, session, room_id, turn, text)
     # Talk runs on its own stage clock, so the Close stage keeps its minutes.
-    remaining = stages.time_left(flow, _now()) if stage else _remaining(session)
+    remaining = _paced(session, stages.time_left(flow, _now()) if stage else _remaining(session))
     if plan:
         return await _next_kit_turn(row, meta, session, room_id, turn, text, remaining)
 
@@ -1304,9 +1365,14 @@ async def monitor(room_id: str) -> dict[str, Any]:
         "role_title": ctx.get("role_title") or meta.get("role_title") or "Interview",
         "slot_iso": meta.get("slot_iso"),
         "duration_minutes": int(meta.get("duration_minutes") or DEFAULT_DURATION_MIN),
+        "length_minutes": accommodations.length_minutes(meta, int(meta.get("duration_minutes") or DEFAULT_DURATION_MIN)),
+        "accommodations": accommodations.staff_view(meta, int(meta.get("duration_minutes") or DEFAULT_DURATION_MIN)),
+        "preflight": meta.get("preflight"),
         "status": status,
         "join_window": join_window(meta, row.get("status") or RoomStatus.SCHEDULED.value),
         "session": {
+            "answer_mode": session.get("answer_mode"),
+            "typed_reason": session.get("typed_reason"),
             "state": session.get("state") or "NOT_STARTED",
             "turn": int(session.get("turn") or 0),
             "max_questions": int(session.get("max_questions") or len(plan) or meta.get("max_questions") or DEFAULT_MAX_QUESTIONS),

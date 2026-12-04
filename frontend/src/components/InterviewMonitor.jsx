@@ -6,7 +6,10 @@ import { assistantFacts, latestHypotheses } from './workspace/assistantFacts';
 import { plannedBy } from './workspace/defendPlan';
 import { CitedFact } from './workspace/DefendQuestions';
 import { IntegrityLive } from './report/IntegrityPanel';
+import { SetupLine } from './report/SetupSummary';
 import { integrityReport } from './workspace/clients';
+import { useLiveWorkspace } from './workspace/live';
+import LiveWorkspace from './workspace/LiveWorkspace';
 
 /*
  * Observer console for recruiters and hiring managers.
@@ -16,9 +19,11 @@ import { integrityReport } from './workspace/clients';
  * AI interviewer ("go deeper on X", "ask about Y"); the interviewer turns pending notes into its
  * next follow-up and each note shows where it was used. The candidate never sees them. The
  * questions themselves come from the job's approved interview kit, shown here as the plan.
+ * During the coding exercise they watch the candidate's code as it changes (workspace/LiveWorkspace),
+ * and notes shape the interviewer's questions about that work afterwards.
  *
- * Polls GET /api/rooms/:id/monitor (every few seconds while live), POST/DELETE notes,
- * POST /api/rooms/:id/end to stop the interview.
+ * Polls GET /api/rooms/:id/monitor (every few seconds while live) and, while the code is shown,
+ * GET /api/rooms/:id/live (workspace/live.js); POST/DELETE notes, POST /api/rooms/:id/end to stop the interview.
  */
 
 const SUGGESTIONS = [
@@ -28,6 +33,14 @@ const SUGGESTIONS = [
   'Ask how they tested it',
   'Ask what they would do differently',
   'Ask about their own part, not the team\'s',
+];
+
+// While they code, notes become guidance for the questions about their work (the Defend stage).
+const FIX_SUGGESTIONS = [
+  'Ask why they chose this fix',
+  'Ask how they would test it further',
+  'Ask about the assistant suggestion they used',
+  'Ask what they would change with more time',
 ];
 
 const FOLLOW_UP_REASON = {
@@ -40,7 +53,11 @@ const FOLLOW_UP_REASON = {
   hypothetical: 'asking for a real example',
 };
 
-function turnLabel(t, firstOfTurn, name, total, defendTotal) {
+function turnLabel(t, ...rest) {
+  return baseTurnLabel(t, ...rest) + (t.speaker === 'candidate' && t.mode === 'typed' ? ' · typed' : '');
+}
+
+function baseTurnLabel(t, firstOfTurn, name, total, defendTotal) {
   if (t.stage === 'close') return t.speaker === 'candidate' ? `${name} · their question` : 'Interviewer · their questions';
   if (t.stage === 'fix') return t.speaker === 'candidate' ? `${name} · during the coding exercise` : 'Interviewer · coding exercise';
   if (t.stage === 'defend') {
@@ -304,8 +321,11 @@ export default function InterviewMonitor({ roomId }) {
   const [sending, setSending] = useState(false);
   const [flash, setFlash] = useState(null);       // { tone, text }
   const [ending, setEnding] = useState(false);
+  const [picked, setPicked] = useState({ stage: null, tab: null });   // the observer's tab, for one stage
   const scrollRef = useRef(null);
   const stickRef = useRef(true);
+  const tabsRef = useRef(null);
+  const columnRef = useRef(null);
 
   const load = useCallback(async () => {
     try {
@@ -372,7 +392,8 @@ export default function InterviewMonitor({ roomId }) {
     try {
       await api(`/api/rooms/${roomId}/notes`, { method: 'POST', body: { text } });
       setDraft('');
-      setFlash({ tone: 'ok', text: live ? 'Sent. The interviewer will use it in the next question.' : 'Saved. The interviewer will use it in the first question.' });
+      setFlash({ tone: 'ok', text: inFix ? 'Sent. The interviewer will use it in its questions about their work.'
+        : live ? 'Sent. The interviewer will use it in the next question.' : 'Saved. The interviewer will use it in the first question.' });
       load();
     } catch (err) {
       setFlash({ tone: 'error', text: err.message });
@@ -415,6 +436,29 @@ export default function InterviewMonitor({ roomId }) {
     ? [...coverageRows].filter(r => r.level === 'none').sort((x, y) => Number(y.must_have) - Number(x.must_have)).slice(0, 2)
       .map(r => `Ask for a concrete example of ${r.name.toLowerCase()}`)
     : [];
+  // The coding stage mirrored from the candidate's workspace (build item 16): a tab beside the transcript
+  // while the interview is live, in front while they code.
+  const stageList = data?.session?.stages;
+  const fixStage = (stageList || []).find(s => s.type === 'fix');
+  const defendAhead = (stageList || []).some(s => s.type === 'defend' && s.status === 'pending');
+  const hasCode = live && Boolean(data?.session?.fix);
+  const stageId = data?.session?.stage?.id;
+  const tab = hasCode ? (picked.stage === stageId && picked.tab) || (inFix ? 'code' : 'transcript') : 'transcript';
+  const { mirror, error: mirrorError } = useLiveWorkspace(roomId, { on: tab === 'code', live: inFix });
+  const stageLog = data?.session?.stage_log;
+  const fixId = fixStage?.id;
+  const fixLog = useMemo(() => (stageLog || []).filter(entry => entry.stage === fixId), [stageLog, fixId]);
+  // Switching between their code and the transcript, or the coding stage starting or ending: the chosen
+  // view right below the details, the transcript at its latest line. Only the column scrolls (on narrow
+  // screens, the page): the page frame hides its overflow but could still be scrolled.
+  useEffect(() => {
+    const column = columnRef.current, tabs = tabsRef.current;
+    if (!hasCode || !column || !tabs) return;
+    if (getComputedStyle(column).overflowY === 'auto') column.scrollTop += tabs.getBoundingClientRect().top - column.getBoundingClientRect().top;
+    else window.scrollBy(0, tabs.getBoundingClientRect().top);
+    const list = scrollRef.current;
+    if (tab === 'transcript' && list) { stickRef.current = true; list.scrollTop = list.scrollHeight; }
+  }, [tab, hasCode]);
   const reviewHref = me?.role === 'recruiter' ? '/recruiter/interviews' : `/manager/review/${roomId}`;
   const homeHref = me?.role === 'recruiter' ? '/recruiter' : me?.role === 'admin' ? '/admin' : '/manager';
 
@@ -471,16 +515,16 @@ export default function InterviewMonitor({ roomId }) {
         <a href={homeHref} className="hidden sm:inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.12em] text-cream/50 hover:text-cream"><ArrowLeft size={12} /> Dashboard</a>
       </div>
 
-      <div className="relative z-10 flex-1 grid lg:grid-cols-[1fr_400px] min-h-0 lg:max-h-[calc(100vh-6.5rem)]">
+      <div className="relative z-10 flex-1 grid lg:grid-cols-[1fr_400px] lg:grid-rows-[minmax(0,1fr)] min-h-0 lg:max-h-[calc(100vh-6.5rem)]">
         {/* ── left: what's happening ─────────────────────────────────────── */}
-        <section className="flex flex-col min-h-0">
+        <section ref={columnRef} className="flex flex-col min-h-0 lg:overflow-y-auto">
           <div className="px-6 sm:px-10 pt-8 pb-5 border-b border-white/[0.07]">
             <p className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-signal-300">Observer / {data.role_title}</p>
             <h1 className="display text-[30px] sm:text-[40px] mt-3">{data.candidate_name}</h1>
             <dl className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-y-3 border-t border-white/[0.08] pt-4">
               {[
                 ['Scheduled', when(data.slot_iso) || 'Any time'],
-                ['Length', `${data.duration_minutes} min`],
+                ['Length', `${data.length_minutes || data.duration_minutes} min${data.accommodations?.extra_time ? ', with extra time' : ''}`],
                 kitMode ? ['Questions', live ? (inDefend && defendN ? `${progress.q} of ${defendN} about their work` : `${q} of ${maxQ}`) : started ? `${data.session.answered} answers` : `${maxQ} planned`] : ['Answered', `${data.session.answered} of ${maxQ}`],
                 ['Last activity', live ? ago(data.session.last_activity, now) : ended ? 'Ended' : 'Not started'],
               ].map(([k, v]) => (
@@ -490,6 +534,8 @@ export default function InterviewMonitor({ roomId }) {
                 </div>
               ))}
             </dl>
+            <SetupLine accommodations={data.accommodations} preflight={data.preflight} answerMode={data.session.answer_mode}
+              typedReason={data.session.typed_reason} typedAnswers={transcript.filter(t => t.speaker === 'candidate' && t.mode === 'typed').length} />
             <StageStrip stages={data.session.stages} template={data.session.template} elapsed={(now - fetchedAt) / 1000} />
             <FixPanel fix={data.session.fix} />
             <DefendPanel defend={defend} />
@@ -497,6 +543,22 @@ export default function InterviewMonitor({ roomId }) {
             <PlanList plan={plan} index={inClose || inFix || inDefend ? plan.length : (data.session.plan_index || 0) + (ended ? 1 : 0)} started={started} kind={data.session.current_kind}
               followUps={data.session.follow_ups_used || 0} kit={data.kit} />
           </div>
+
+          {hasCode && (
+            <div ref={tabsRef} role="tablist" aria-label="What to watch" className="sticky top-0 z-20 flex items-center gap-1 px-6 sm:px-10 border-b border-white/[0.07] bg-ink">
+              {[['code', 'Their code'], ['transcript', 'Transcript']].map(([key, label]) => (
+                <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setPicked({ stage: stageId, tab: key })}
+                  className={`h-10 px-3 -mb-px inline-flex items-center gap-2 border-b-2 font-mono text-[10px] uppercase tracking-[0.14em] ${tab === key ? 'border-brand-500 text-cream' : 'border-transparent text-cream/45 hover:text-cream'}`}>
+                  {key === 'code' && inFix && <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" aria-hidden="true" />}
+                  {label}{key === 'code' && inFix ? ' · live' : ''}
+                </button>
+              ))}
+            </div>
+          )}
+          {tab === 'code' && (
+            <LiveWorkspace mirror={mirror} error={mirrorError} fix={data.session.fix} stage={fixStage} stageLog={fixLog}
+              name={data.candidate_name.split(' ')[0]} now={now} live={inFix} scope={roomId} />
+          )}
 
           {!live && !ended && (
             <div className="m-auto max-w-lg w-full px-6 py-12 text-center animate-fade-up">
@@ -508,8 +570,8 @@ export default function InterviewMonitor({ roomId }) {
             </div>
           )}
 
-          {(live || (ended && transcript.length > 0)) && (
-            <ol ref={scrollRef} onScroll={onScroll} className="flex-1 overflow-y-auto px-6 sm:px-10 py-6 space-y-6 min-h-[320px]" aria-live="polite">
+          {tab === 'transcript' && (live || (ended && transcript.length > 0)) && (
+            <ol ref={scrollRef} onScroll={onScroll} className={`flex-1 overflow-y-auto px-6 sm:px-10 py-6 space-y-6 min-h-[320px] ${hasCode ? 'lg:min-h-[calc(100vh-9rem)]' : ''}`} aria-live="polite">
               {transcript.map((t, i) => {
                 const firstOfTurn = t.speaker === 'interviewer' && transcript.findIndex(x => x.speaker === 'interviewer' && x.turn === t.turn) === i;
                 const used = firstOfTurn ? notesByTurn[t.turn] || [] : [];
@@ -563,7 +625,7 @@ export default function InterviewMonitor({ roomId }) {
             <span>{pending.length} waiting</span>
           </div>
 
-          {(inClose || inFix) && !ended ? (
+          {(inClose || (inFix && !defendAhead)) && !ended ? (
             <p className="px-6 py-5 border-b border-white/[0.07] text-[13px] leading-relaxed text-cream/55">
               {inFix
                 ? 'The candidate is working on the coding exercise. The interviewer stays quiet until it ends, so notes aren\'t used now.'
@@ -571,13 +633,14 @@ export default function InterviewMonitor({ roomId }) {
             </p>
           ) : !ended ? (
             <form onSubmit={sendNote} className="px-6 pt-5 pb-4 border-b border-white/[0.07]">
+              {inFix && <p className="mb-3 text-[12.5px] leading-relaxed text-cream/55">The interviewer stays quiet while they code. After the exercise it asks about their work, and notes you send now shape those questions.</p>}
               <label htmlFor="note" className="sr-only">Note for the interviewer</label>
               <textarea id="note" rows={3} maxLength={500} value={draft} onChange={e => setDraft(e.target.value)}
                 onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) sendNote(e); }}
-                placeholder={live ? 'e.g. Ask how they tested the caching change' : 'e.g. Ask about their Kafka project'}
+                placeholder={inFix ? 'e.g. Ask why they changed the discount check' : live ? 'e.g. Ask how they tested the caching change' : 'e.g. Ask about their Kafka project'}
                 className="w-full resize-none bg-ink border border-white/15 focus:border-signal-400/60 px-3 py-2.5 text-[13.5px] text-cream placeholder:text-cream/30 focus:outline-none" />
               <div className="mt-2 flex flex-wrap gap-1.5">
-                {[...gapSuggestions, ...SUGGESTIONS].map(s => (
+                {(inFix ? FIX_SUGGESTIONS : [...gapSuggestions, ...SUGGESTIONS]).map(s => (
                   <button key={s} type="button" onClick={() => setDraft(s)} className="px-2 py-1 border border-white/10 hover:border-white/30 text-[11.5px] text-cream/60 hover:text-cream transition-colors">{s}</button>
                 ))}
               </div>
@@ -585,7 +648,7 @@ export default function InterviewMonitor({ roomId }) {
                 <button type="submit" disabled={!draft.trim() || sending} className="h-10 px-4 bg-signal-500 hover:bg-signal-600 text-white font-mono text-[10.5px] uppercase tracking-[0.12em] disabled:opacity-35 inline-flex items-center gap-1.5">
                   {sending ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />} Send note
                 </button>
-                <span className="text-[11.5px] text-cream/40">{live ? 'Used in the next follow-up' : 'Used after the first answer'}</span>
+                <span className="text-[11.5px] text-cream/40">{inFix ? 'Used in the questions about their work' : live ? 'Used in the next follow-up' : 'Used after the first answer'}</span>
               </div>
               {flash && <p className={`mt-3 text-[12.5px] ${flash.tone === 'error' ? 'text-rose-300' : 'text-emerald-300'}`}>{flash.text}</p>}
             </form>

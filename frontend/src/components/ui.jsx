@@ -230,7 +230,7 @@ export function Modal({ open, title, onClose, children, footer, wide = false }) 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-6" role="dialog" aria-modal="true" aria-label={title}>
       <div className="absolute inset-0 bg-slate-950/45 backdrop-blur-[3px] animate-fade-in" onClick={onClose} />
-      <div ref={panel} className={`relative bg-white w-full ${wide ? 'sm:max-w-2xl' : 'sm:max-w-lg'} rounded-t-[18px] sm:rounded-[18px] max-h-[92vh] flex flex-col animate-fade-up`}
+      <div ref={panel} className={`relative bg-white text-left w-full ${wide ? 'sm:max-w-2xl' : 'sm:max-w-lg'} rounded-t-[18px] sm:rounded-[18px] max-h-[92vh] flex flex-col animate-fade-up`}
         style={{ boxShadow: '0 30px 80px -20px rgba(11,11,10,.45), 0 0 0 1px rgba(11,11,10,.06)' }}>
         <header className="flex items-center justify-between px-6 pt-5 pb-4 border-b hairline">
           <div>

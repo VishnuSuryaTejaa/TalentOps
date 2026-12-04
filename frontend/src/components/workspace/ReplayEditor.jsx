@@ -5,7 +5,7 @@ import { languageOf } from './monaco';
 /* The diff editor's React wrapper disposes the two files' models before the editor itself, which
    Monaco refuses ("TextModel got disposed before DiffEditorWidget model got reset"). This cleanup
    runs first (a parent's layout cleanup runs before its children's effects): detach, then dispose. */
-function SafeDiffEditor({ onReady, ...props }) {
+export function SafeDiffEditor({ onReady, ...props }) {
   const editorRef = useRef(null);
   useLayoutEffect(() => () => {
     const editor = editorRef.current;

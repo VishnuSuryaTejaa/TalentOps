@@ -1,8 +1,7 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
-import { Play, Pause, ShieldCheck, ShieldAlert, FileCode2, FileText, GitCompare, Eye, CheckCircle2, XCircle, Loader2, Sparkles } from 'lucide-react';
-import { moments, prepare, stateAt } from './replay';
-import RichReply from './RichReply';
-import { lineSpan } from './assistantFacts';
+import { Play, Pause, ShieldCheck, ShieldAlert, FileCode2, FileText, GitCompare, Eye, CheckCircle2, XCircle, Loader2 } from 'lucide-react';
+import { clock, moments, prepare, stateAt } from './replay';
+import AssistantLog from './AssistantLog';
 
 /* Replay of a coding stage: scrub or play through it, see the files exactly as they were at any
    moment (or their changes since the start), and jump to test runs, submissions, pastes, tab
@@ -14,7 +13,6 @@ const ReplayEditor = lazy(() => import('./ReplayEditor'));
 const SPEEDS = [1, 4, 16, 64];
 const TONE = { good: 'bg-emerald-400', bad: 'bg-rose-400', warn: 'bg-amber-300', info: 'bg-sky-300', muted: 'bg-cream/40', ai: 'bg-signal-400' };
 const TEXT = { good: 'text-emerald-300', bad: 'text-rose-300', warn: 'text-amber-200', info: 'text-sky-200', muted: 'text-cream/50', ai: 'text-signal-100' };
-const PATCH_STATUS = { offered: 'not decided', applied: 'applied', dismissed: 'dismissed', stale: 'no longer matched the file' };
 const SNAP_MS = 5000;          // a linked time this close to a marked moment opens at that moment
 
 /* Where a report's link opens the replay: an exchange's own moment, else the linked time (on the
@@ -27,58 +25,6 @@ function openingTime(model, marks, focus) {
   if (at == null) return focus.file ? model.t1 : model.t0;
   const near = marks.reduce((best, m) => (Math.abs(m.at - at) <= SNAP_MS && (!best || Math.abs(m.at - at) < Math.abs(best.at - at)) ? m : best), null);
   return Math.min(model.t1, Math.max(model.t0, near && near.at >= at ? near.at : at));
-}
-
-/* The candidate's exchanges with the AI assistant, with what it was shown and what they did with
-   each suggestion. Click one to jump to it. */
-function AssistantLog({ assistant, events, t0, onJump, openRef }) {
-  const linked = useRef(null);
-  useEffect(() => { linked.current?.scrollIntoView({ block: 'center' }); }, []);
-  if (!assistant || (assistant.mode === 'off' && !assistant.exchanges?.length)) return null;
-  const atOf = (ex) => events.find(e => e.type === 'assistant' && e.ref === ex.label)?.at_ms ?? new Date(ex.at).getTime();
-  const hyps = Object.entries(assistant.hypotheses || {}).flatMap(([n, list]) => list.map(h => ({ n, ...h })));
-  return (
-    <>
-      <p className="px-4 h-9 flex items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.14em] text-cream/40 border-y border-white/[0.07]">
-        <Sparkles size={10} className="text-signal-300" /> AI assistant · {assistant.mode}
-        <span className="ml-auto normal-case tracking-normal font-sans text-[11.5px] tabular-nums">{assistant.used ?? assistant.exchanges?.length ?? 0} of {assistant.max_messages} messages</span>
-      </p>
-      <div className="px-4 py-2 space-y-3 text-[12px]">
-        {hyps.map((h, i) => (
-          <p key={`h${i}`} className="text-cream/70"><span className="font-mono text-cream/40 mr-1.5">T{h.n}</span>Hypothesis: “{h.text}”</p>
-        ))}
-        {!assistant.exchanges?.length && <p className="text-cream/40">They didn't use the assistant.</p>}
-        {(assistant.exchanges || []).map(ex => (
-          <details key={ex.label} className={`group ${ex.label === openRef ? '-mx-2 px-2 py-1 rounded bg-signal-400/10 ring-1 ring-signal-300/40' : ''}`}
-            open={ex.label === openRef || undefined} ref={ex.label === openRef ? linked : undefined}>
-            <summary className="cursor-pointer list-none flex gap-2 text-cream/75 hover:text-cream">
-              <button type="button" onClick={e => { e.preventDefault(); onJump(atOf(ex)); }} className="font-mono tabular-nums text-cream/40 hover:text-signal-100 w-10 shrink-0 text-left">{clock(atOf(ex) - t0)}</button>
-              <span><span className="font-mono text-signal-100 mr-1">{ex.label}</span>{ex.message}</span>
-            </summary>
-            <div className="mt-1.5 ml-12 space-y-1.5 text-cream/60">
-              <p className="text-[11px] text-cream/40">
-                {ex.mode}{ex.ticket ? ` · ticket ${ex.ticket}` : ''} · saw {ex.context?.open || 'no open file'}
-                {ex.context?.selection ? ` (${lineSpan(ex.context.selection)} selected)` : ''}
-                {ex.context?.tests ? ` · last run ${ex.context.tests.passed} of ${ex.context.tests.total} passed` : ''}
-                {ex.withheld ? ' · held back until a hypothesis' : ''}
-              </p>
-              <div className="space-y-1"><RichReply text={ex.reply || ''} /></div>
-              {(ex.patches || []).map((p, i) => (
-                <p key={i} className="text-[11.5px]"><span className="text-signal-100">Suggested change to {p.path}:</span> {PATCH_STATUS[p.status] || p.status}{p.lines ? ` (${lineSpan(p.lines)})` : ''}. {p.why}</p>
-              ))}
-              {(ex.dropped || []).length > 0 && <p className="text-[11px] text-amber-200/80">Blocked by the rules: {ex.dropped.map(d => d.reason).join(', ')}.</p>}
-              {ex.code_removed > 0 && <p className="text-[11px] text-amber-200/80">Code removed from the reply by the rules: {ex.code_removed}.</p>}
-            </div>
-          </details>
-        ))}
-      </div>
-    </>
-  );
-}
-
-function clock(msValue) {
-  const s = Math.max(0, Math.floor(msValue / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
 function Verified({ check, truncated }) {

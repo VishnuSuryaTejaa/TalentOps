@@ -18,7 +18,7 @@ from app.rooms import stages
 from app.services import doc_store
 from app.services import interview_kits as kits
 from app.services.database import db
-from app.workspace import controller
+from app.workspace import controller, tasks
 
 ROOM = "room-fix-1"
 PASSWORD = "Test-only-password-123"
@@ -317,6 +317,40 @@ def test_the_coding_stage_is_logged_and_replayed_for_reviewers(interviewer):
     assert [(r["kind"], r["total"], r["at_ms"]) for r in worked["runs"]] == [("tests", 4, run_event["at_ms"])]
     assert worked["testing"]["before_changing"] is True and worked["tickets"][0]["test_runs"] == 1
     assert {s["type"] for s in summary["stages"]} >= {"talk", "fix"} and all(s["label"] for s in summary["stages"])
+
+
+def test_observers_mirror_the_coding_stage_as_it_happens(interviewer, monkeypatch):
+    _room()
+    client, url = TestClient(app), f"/api/rooms/{ROOM}/live"
+    auth._invalidate_cache()
+    manager = {"Authorization": "Bearer " + client.post("/api/auth/login", json={
+        "email": "manager@talentops.local", "password": PASSWORD}).json()["token"]}
+    assert client.get(url).status_code == 401                                           # staff only
+    assert client.get(url, headers=manager).json()["detail"]["reason"] == "no_fix"      # nothing to watch yet
+    r = _to_fix()
+    token = {"X-Workspace-Token": r["workspace"]["token"]}
+    batch = {"client_id": "browser01", "seq": 1, "sent_at": 1000, "events": [{"type": "open", "t": 900, "path": "shop/pricing.py"}]}
+    client.post(f"/api/rooms/{ROOM}/workspace/events", headers=token, json=batch)
+
+    # The first poll: the files the candidate started from, and everything so far.
+    first = client.get(url, headers=manager).json()
+    shown = client.get(f"/api/rooms/{ROOM}/workspace/file", params={"path": "shop/pricing.py"}, headers=token).json()
+    assert first["full"] and first["start"]["shop/pricing.py"] == shown["result"]["content"]
+    assert [d["seq"] for d in first["docs"]] == [1] and first["exchanges"] == [] and not first["truncated"]
+    assert not any(p.startswith(f"{tasks.HIDDEN_DIR}/") for p in first["start"])           # never the hidden tests
+
+    # Later polls send the last cursor back and get only what was written since (here with no overlap).
+    monkeypatch.setattr(engine, "LIVE_OVERLAP_S", 0)
+    client.post(f"/api/rooms/{ROOM}/workspace/events", headers=token, json={**batch, "seq": 2, "events": [
+        {"type": "edit", "t": 1500, "path": "shop/pricing.py", "v": 2, "changes": [{"o": 0, "l": 0, "x": "# fixing\n"}]}]})
+    client.post(f"/api/rooms/{ROOM}/workspace/tests", headers=token)
+    rooms, db._in_memory["interview_rooms"] = db._in_memory["interview_rooms"], []       # a later poll never loads the room
+    later = client.get(url, params={"since": first["cursor"]}, headers=manager).json()
+    db._in_memory["interview_rooms"] = rooms
+    assert not later["full"] and "start" not in later
+    assert [d.get("seq") or d["events"][0]["type"] for d in later["docs"]] == [2, "tests"]
+    assert client.get(url, params={"since": later["cursor"]}, headers=manager).json()["docs"] == []
+    assert client.get(url, params={"since": "yesterday-ish"}, headers=manager).status_code == 422
 
 
 # ── final grading feeds the evaluation (item 10) ─────────────────────────────

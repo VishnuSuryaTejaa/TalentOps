@@ -101,6 +101,7 @@ export function IntegrityNotice({ coding }) {
   const notes = [
     'When you leave this page or switch to another window, and for how long.',
     'Whether a second screen is connected (Chrome and Edge report this).',
+    'If you type an answer: how much text was pasted into it, and whether it came from this interview (never what you copied).',
     ...(coding ? [
       'The coding exercise runs in full screen: when you leave it, and for how long.',
       'Text pasted into the editor, and whether it came from your own files, the tickets, the assistant or elsewhere; and text that appears faster than anyone types.',

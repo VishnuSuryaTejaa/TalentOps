@@ -205,9 +205,10 @@ def _key(where: tuple[str, str]) -> str:
     return f"{scope}:{ident}"
 
 
-def exchanges(where: tuple[str, str]) -> list[dict[str, Any]]:
-    """Every exchange of one workspace, in order, with everything that was logged."""
-    docs = doc_store.list_docs_with_prefix(COLLECTION, _key(where) + ":A")
+def exchanges(where: tuple[str, str], since: dt.datetime | None = None) -> list[dict[str, Any]]:
+    """Every exchange of one workspace, in order, with everything that was logged (with `since`, those
+    written at or after it: new ones, and older ones whose suggested changes were since decided)."""
+    docs = doc_store.list_docs_with_prefix(COLLECTION, _key(where) + ":A", since)
     return sorted(docs, key=lambda d: d.get("n") or 0)
 
 

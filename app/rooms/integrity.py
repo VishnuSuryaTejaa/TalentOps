@@ -5,6 +5,8 @@ What it looks at, with no camera and no screen recording:
     window, leaves full screen during the coding stage, and whether a second screen is connected;
   - the coding stage's event log (app/workspace/events.py, inserts()): text pasted into the editor from
     outside the workspace, text that appeared without typing or a paste, and typing faster than people type;
+  - typed answers (app/rooms/accommodations.py): text pasted into an answer that didn't come from the
+    interview itself (the question, their earlier answers);
   - the evaluation: work the tests rated strong that the candidate couldn't explain in Defend.
 
 Rules in plain code turn these into flags, low, medium or high (build()). A flag goes to a person: it
@@ -413,6 +415,36 @@ def _editor(ws: dict[str, list[dict[str, Any]]] | None) -> list[dict[str, Any]]:
     return flags
 
 
+def _typed(transcript: list[dict[str, Any]] | None) -> tuple[list[dict[str, Any]], int]:
+    """Text pasted into typed answers from outside the interview (the same sizes as in the editor); and how
+    many answers were typed. Typing an answer is never a concern in itself."""
+    typed = [t for t in transcript or [] if t.get("speaker") == "candidate" and t.get("mode") == "typed"]
+    items, stages_seen = [], set()
+    for t in typed:
+        outside = [p for p in t.get("pastes") or [] if p.get("src") == "outside" and int(p.get("chars") or 0) >= PASTE_MIN_CHARS]
+        if not outside:
+            continue
+        stages_seen.add(t.get("stage"))
+        chars, lines = sum(int(p["chars"]) for p in outside), sum(int(p.get("lines") or 1) for p in outside)
+        dropped = all(p.get("how") == "drop" for p in outside)
+        items.append({"at_ms": _ms(t.get("at")), "turn": t.get("turn"), "answer": True, "chars": chars, "lines": lines,
+                      "big": any(int(p["chars"]) >= PASTE_FLAG_CHARS or int(p.get("lines") or 1) >= PASTE_FLAG_LINES for p in outside),
+                      "text": f"{chars} characters {'dropped' if dropped else 'pasted'} into the answer"
+                              + (f" ({_n(len(outside), 'paste')})" if len(outside) > 1 else "")})
+    if not items:
+        return [], len(typed)
+    total = sum(i["chars"] for i in items)
+    flag = {"id": "typed-paste", "type": "paste", "severity": "medium" if any(i["big"] for i in items) else "low",
+            "stage": next(iter(stages_seen)) if len(stages_seen) == 1 else None,
+            "title": "Pasted text into typed answers",
+            "summary": f"{_n(len(items), 'answer')} with text pasted from outside the interview, {total} characters in all",
+            "detail": "Typing answers is fine; the pasted text matched neither the question nor their earlier answers. "
+                      "Read the answer and compare it with the rest of the interview.",
+            "items": [{k: v for k, v in i.items() if k not in ("chars", "lines", "big")} for i in items],
+            "count": len(items)}
+    return [flag], len(typed)
+
+
 def _gap(detailed: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
     """Work the tests rated strong that the Defend answers didn't explain (scoring.EXPLANATION_GAP apart)."""
     from app.services import scoring
@@ -450,7 +482,8 @@ def build(*, flow: dict[str, Any] | None, transcript: list[dict[str, Any]] | Non
     away = _away(room_events, stages, transcript or [], end_ms, live)
     full, fullscreen = _fullscreen(room_events, stages)
     screen_flags, screen = _screen(room_events, end_ms)
-    flags = [*_gap(detailed), *away, *full, *screen_flags, *_editor(ws)]
+    typed_flags, typed = _typed(transcript)
+    flags = [*_gap(detailed), *away, *full, *screen_flags, *_editor(ws), *typed_flags]
     for f in flags:
         f["more"] = max(0, len(f["items"]) - LISTED)
         f["items"] = f["items"][:LISTED]
@@ -463,6 +496,7 @@ def build(*, flow: dict[str, Any] | None, transcript: list[dict[str, Any]] | Non
         "screen": screen,
         "editor": "checked" if ws is not None else None,
         "explanation": "checked" if detailed else None,
+        "typed_answers": typed,
         "focus_events": focus_seen,
     }}
 

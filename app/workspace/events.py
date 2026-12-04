@@ -7,6 +7,8 @@ integrity checks (build item 14) can look at pastes and focus changes.
                    confirmed saves (with the saved file's hash and editor version)
   record_server()  an event the server saw: a test run or a submission, with a snapshot of the code
   timeline()       every event of one workspace, in order, on the server's clock
+  documents()      the stored batches themselves, or only those written since a time (the observer's
+                   live mirror orders them in the browser, frontend/src/components/workspace/live.js)
   rebuild()        the files at any point: the starting files with the editor changes applied
   verify()         proof that the replay is faithful: every saved version is rebuilt from the
                    recorded changes and its hash compared with the hash the server saved
@@ -140,6 +142,11 @@ def delete_all(scope: str, ident: str, *, collection: str = COLLECTION) -> None:
     for doc in doc_store.list_docs_with_prefix(collection, _key(scope, ident) + ":"):
         if doc.get("id"):
             doc_store.delete_doc(collection, doc["id"])
+
+
+def documents(scope: str, ident: str, since: dt.datetime | None = None) -> list[dict[str, Any]]:
+    """The stored batches of one workspace, browser and server, or those written at or after `since`."""
+    return doc_store.list_docs_with_prefix(COLLECTION, _key(scope, ident) + ":", since)
 
 
 def timeline(scope: str, ident: str, *, collection: str = COLLECTION) -> dict[str, Any]:

@@ -13,7 +13,7 @@ export function applyChanges(text, changes) {
   return out;
 }
 
-function step(files, e, start, anchor) {
+export function step(files, e, start, anchor) {
   if (e.type === 'edit') return { ...files, [e.path]: applyChanges(files[e.path] ?? '', e.changes) };
   if (e.type === 'reload') return { ...files, [e.path]: e.content };
   if (e.type === 'create') return files[e.path] === undefined ? { ...files, [e.path]: '' } : files;
@@ -29,6 +29,12 @@ function step(files, e, start, anchor) {
 }
 
 const ms = (iso) => (iso ? new Date(iso).getTime() : null);
+
+/** Time into the stage, as m:ss. */
+export function clock(msValue) {
+  const sec = Math.max(0, Math.floor(msValue / 1000));
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+}
 const clip = (text, n) => { const t = String(text || '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 
 export function prepare(data) {
