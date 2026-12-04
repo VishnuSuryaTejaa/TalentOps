@@ -269,6 +269,7 @@ def _room_to_dict(row: dict[str, Any], candidate: dict[str, Any] | None = None) 
         "slot_iso": slot_iso,
         "timezone": meta.get("timezone") or "UTC",
         "duration_minutes": int(meta.get("duration_minutes") or DEFAULT_DURATION_MINUTES),
+        "template": meta.get("template") or "qa",
         "status": _display_status(row, meta, window),
         "invite_status": meta.get("invite_status"),
         "invite_error": meta.get("invite_error"),
@@ -285,6 +286,16 @@ def _room_to_dict(row: dict[str, Any], candidate: dict[str, Any] | None = None) 
     }
 
 
+def _job_post_text(job: dict[str, Any]) -> str:
+    """The job post as plain text: the facts the interviewer can share when the candidate asks about the role."""
+    parts = [job.get("summary"), job.get("description"),
+             f"Requirements:\n{job['requirements']}" if job.get("requirements") else "",
+             " · ".join(str(x) for x in (job.get("department"), job.get("location"), job.get("workplace"),
+                                          job.get("employment_type")) if x),
+             f"Salary range: {job['salary_range']}" if job.get("salary_range") else ""]
+    return "\n\n".join(str(p).strip() for p in parts if p and str(p).strip())
+
+
 # ── public API ───────────────────────────────────────────────────────────────
 
 async def schedule_interview(
@@ -297,6 +308,8 @@ async def schedule_interview(
     run_id: str | None = None,
     send_invite: bool = True,
     application_id: str | None = None,
+    template: str | None = None,
+    ai_policy: str | None = None,
 ) -> dict[str, Any]:
     """HR schedules an interview: create interview + room, then email the candidate."""
     candidate = await _get_candidate(candidate_id)
@@ -307,7 +320,50 @@ async def schedule_interview(
     slot = parse_slot(slot_iso)
     if slot < _now() - dt.timedelta(minutes=5):
         raise ValueError("The interview time must be in the future.")
-    duration_minutes = max(5, min(int(duration_minutes or DEFAULT_DURATION_MINUTES), 180))
+    # Interview format (app/rooms/stages.py): which stages the interview has. A fixed-length format sets the length.
+    from app.rooms import stages
+    template = template or stages.DEFAULT_TEMPLATE
+    if template not in stages.TEMPLATES or stages.TEMPLATES[template].get("internal"):
+        raise ValueError(f"Unknown interview format: {template}.")
+    if stages.replaced_by(template):
+        newer = stages.TEMPLATES[stages.replaced_by(template)]["name"]
+        raise ValueError(f"The {stages.TEMPLATES[template]['name']} format has been replaced by {newer}. "
+                         "Choose that one instead.")
+    if not stages.is_available(template):
+        raise ValueError(f"The {stages.TEMPLATES[template]['name']} format needs "
+                         f"{stages.missing_text(stages.missing_capabilities(template))}, which isn't built yet. "
+                         "Choose another format.")
+    duration_minutes = max(5, min(int(stages.duration_of(template, duration_minutes) or DEFAULT_DURATION_MINUTES), 180))
+    # The AI assistant's mode in the coding stages (app/workspace/assistant.py); formats without one ignore it.
+    if ai_policy is not None and ai_policy not in stages.CHOOSABLE_AI_POLICIES:
+        raise ValueError(f"Unknown assistant mode: {ai_policy}. Choose pair, explain or off.")
+    ai_policy = ai_policy if stages.has_assistant(template) else None
+    task_id = None
+    if stages.work_items(template):
+        from app.workspace import tasks as task_bank
+        from app.workspace.runner import runner_kind
+        if runner_kind() == "none":
+            raise ValueError("Coding formats need Vercel Sandbox, which isn't set up on this server yet.")
+        task_id = stages.TEMPLATES[template].get("task") or "py-fastapi-orders"
+        if len(task_bank.validated_bugs(task_id)) < stages.work_items(template):
+            raise ValueError("The coding task for this format hasn't been validated. Run scripts/validate_task.py.")
+
+    # Interview kit: an interview for a job uses the job's approved kit, frozen into the room so
+    # later edits can't change it. Interviews that aren't tied to a job use the general kit.
+    from app.services import hiring_store, interview_kits
+    job = None
+    if application_id:
+        application = hiring_store.get("applications", application_id)
+        job = hiring_store.get("jobs", application["job_id"]) if application else None
+    if job:
+        kit = interview_kits.approved_copy(job["id"])
+        if not kit:
+            raise ValueError(f"The interview kit for {job.get('title') or 'this job'} hasn't been approved yet. "
+                             "Open the job's Interview kit tab, review it and approve it, then schedule the interview.")
+        role_title = role_title or job.get("title") or ""
+        job_description = job_description or _job_post_text(job)   # what the interviewer may tell the candidate
+    else:
+        kit = interview_kits.general_copy(role_title)
 
     # Role / rubric context: explicit values win, then the pipeline run's rubric.
     if run_id and not (role_title and job_description):
@@ -339,10 +395,15 @@ async def schedule_interview(
         "slot_iso": slot.isoformat(),
         "timezone": timezone_str or "UTC",
         "duration_minutes": duration_minutes,
+        "template": template,
+        "task_id": task_id,
+        "ai_policy": ai_policy,
         "candidate_name": candidate.get("name") or "Candidate",
         "candidate_email": candidate_email,
         "scheduled_by": "hr",
         "scheduled_at": _now().isoformat(),
+        "kit": kit,
+        "job_id": job["id"] if job else None,
     }
     if application_id:
         metadata["application_id"] = application_id
@@ -429,7 +490,10 @@ async def reschedule_interview(room_id: str, slot_iso: str, duration_minutes: in
         raise ValueError("The new interview time must be in the future.")
 
     patch: dict[str, Any] = {"slot_iso": slot.isoformat(), "rescheduled_at": _now().isoformat()}
-    if duration_minutes:
+    from app.rooms import stages
+    template = meta.get("template") or stages.DEFAULT_TEMPLATE
+    fixed = (stages.TEMPLATES.get(template) or {}).get("minutes")
+    if duration_minutes and not fixed:               # a fixed-length format keeps its length
         patch["duration_minutes"] = max(5, min(int(duration_minutes), 180))
     if timezone_str:
         patch["timezone"] = timezone_str
@@ -500,4 +564,12 @@ async def public_room_info(room_id: str) -> dict[str, Any]:
         "duration_minutes": int(meta.get("duration_minutes") or DEFAULT_DURATION_MINUTES),
         "status": "CANCELLED" if meta.get("cancelled") else row.get("status"),
         "join_window": join_window(meta, row.get("status") or "SCHEDULED"),
+        "stages": [{"type": s["type"], "label": s["candidate_label"], "minutes": s["minutes"]}
+                   for s in _planned_stages(meta)],
     }
+
+
+def _planned_stages(meta: dict[str, Any]) -> list[dict[str, Any]]:
+    from app.rooms import stages
+    return stages.planned(meta.get("template"), int(meta.get("duration_minutes") or DEFAULT_DURATION_MINUTES),
+                          meta.get("ai_policy"))

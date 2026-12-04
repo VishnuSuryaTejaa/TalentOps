@@ -10,7 +10,7 @@
       "entrypoint": "app.main:app",
       "functions": {
         "app/main.py": {
-          "excludeFiles": "{frontend/**,db/**,supabase/**,data/**,scripts/**,**/*.md,**/__pycache__/**}"
+          "excludeFiles": "{frontend/**,db/**,supabase/**,data/**,scripts/**,*.md,docs/**,talentops-docs/**,**/__pycache__/**}"
         }
       }
     }

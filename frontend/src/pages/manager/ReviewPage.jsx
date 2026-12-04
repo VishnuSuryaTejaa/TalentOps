@@ -1,12 +1,20 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Sparkles, Send, ThumbsUp, ArrowRightCircle, PauseCircle, ThumbsDown, MessageSquare } from 'lucide-react';
+import { ArrowLeft, Sparkles, Send, ThumbsUp, ArrowRightCircle, PauseCircle, ThumbsDown, MessageSquare, FlaskConical, Radio } from 'lucide-react';
 import { api } from '../../lib/api';
 import { Link } from '../../lib/router';
 import { Card, Loading, Notice, Spinner, EmptyState, ScoreBar, DecisionBadge, RecommendationBadge, StatusBadge, formatDateTime, relativeTime } from '../../components/ui';
+import EvaluationV2 from '../../components/EvaluationV2';
+import CodingExercise from '../../components/CodingExercise';
+import StageStrip from '../../components/report/StageStrip';
+import DefendStage from '../../components/report/DefendStage';
+import { AnswerRow } from '../../components/report/Evidence';
+import IntegrityPanel from '../../components/report/IntegrityPanel';
+import { integrityReport } from '../../components/workspace/clients';
 
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : null; };
 const pct01 = (v) => { const n = num(v); return n == null ? null : Math.round(n <= 1 ? n * 100 : n); };
 const titleCase = (s = '') => s.replace(/[_-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+const toIntegrity = () => document.getElementById('integrity')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
 const DECISIONS = [
   { id: 'advance', label: 'Advance', hint: 'Move to the next round', icon: ArrowRightCircle, cls: 'peer-checked:border-brand-500 peer-checked:bg-brand-50' },
@@ -15,7 +23,19 @@ const DECISIONS = [
   { id: 'reject', label: 'Reject', hint: 'Not moving forward', icon: ThumbsDown, cls: 'peer-checked:border-rose-500 peer-checked:bg-rose-50' },
 ];
 
-function DecisionPanel({ interview, onSaved }) {
+/** Integrity flags still waiting for a person (app/rooms/integrity.py): they never change the rating. */
+function IntegrityPending({ summary }) {
+  if (!summary?.open) return null;
+  return (
+    <Notice tone="warning">
+      <button type="button" onClick={toIntegrity} className="text-left hover:underline underline-offset-2">
+        {summary.open} integrity flag{summary.open === 1 ? '' : 's'} still to decide on.
+      </button>
+    </Notice>
+  );
+}
+
+function DecisionPanel({ interview, onSaved, integrity = null }) {
   const existing = interview.decision;
   const [editing, setEditing] = useState(!existing);
   const [decision, setDecision] = useState(existing?.decision || '');
@@ -57,6 +77,7 @@ function DecisionPanel({ interview, onSaved }) {
     <Card title="Record your decision" description="Recruiters see your decision and notes.">
       <div className="space-y-4">
         {error && <Notice tone="error">{error}</Notice>}
+        <IntegrityPending summary={integrity} />
         <fieldset>
           <legend className="sr-only">Decision</legend>
           <div className="grid grid-cols-2 gap-2">
@@ -143,8 +164,32 @@ function DebriefChat({ roomId }) {
 export default function ReviewPage({ roomId }) {
   const [interview, setInterview] = useState(null);
   const [evaluation, setEvaluation] = useState(null);
-  const [evalState, setEvalState] = useState('loading'); // loading | pending | ready | missing
+  const [evalState, setEvalState] = useState('loading'); // loading | live | pending | ready | missing
   const [error, setError] = useState('');
+  const [coding, setCoding] = useState(undefined);       // the coding stage's summary (null: no coding stage)
+  const [mark, setMark] = useState(null);                // the answer a claim's link opened: {turn, start, end}
+  const [integrity, setIntegrity] = useState(null);      // the integrity flags and reviewers' decisions
+  const evaluated = evalState === 'ready';
+  const showAnswer = useCallback((m) => setMark({ ...m, at: Date.now() }), []);
+
+  // The coding stage: what happened, how they worked and the interview's stages. Loaded again once the
+  // evaluation arrives, when the final code has been graded.
+  useEffect(() => {
+    let alive = true;
+    api(`/api/rooms/${roomId}/replay?summary=true`).then(d => alive && setCoding(d)).catch(() => alive && setCoding(null));
+    return () => { alive = false; };
+  }, [roomId, evaluated]);
+
+  useEffect(() => {
+    if (mark) document.getElementById(`answer-${mark.turn}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [mark]);
+
+  // The integrity flags; loaded again once the evaluation arrives (the explanation gap needs it).
+  useEffect(() => {
+    let alive = true;
+    integrityReport(roomId).then(d => alive && setIntegrity(d)).catch(() => alive && setIntegrity(null));
+    return () => { alive = false; };
+  }, [roomId, evaluated]);
 
   const loadInterview = useCallback(async () => {
     try {
@@ -165,7 +210,9 @@ export default function ReviewPage({ roomId }) {
         if (!cancelled) { setEvaluation(d); setEvalState('ready'); }
       } catch (e) {
         if (cancelled) return;
-        if (e.status === 404 && attempt < 40) { setEvalState('pending'); timer = setTimeout(() => fetchEval(attempt + 1), 5000); }
+        // Still running: it's evaluated when it ends, so keep checking at a slower pace for as long as that takes.
+        if (e.status === 409) { setEvalState('live'); timer = setTimeout(() => fetchEval(0), 15000); }
+        else if (e.status === 404 && attempt < 40) { setEvalState('pending'); timer = setTimeout(() => fetchEval(attempt + 1), 5000); }
         else setEvalState('missing');
       }
     };
@@ -180,7 +227,29 @@ export default function ReviewPage({ roomId }) {
   const overall = num(rec.overall_suitability_score);
   const competencies = evaluation?.detailed_competencies?.length ? evaluation.detailed_competencies : (evaluation?.scorecard?.competencies || []);
   const behavior = evaluation?.behavioral_metrics || {};
-  const qa = evaluation?.full_transcript_evaluations || [];
+  const qa = (evaluation?.full_transcript_evaluations || []).filter(t => t.question || t.candidate_answer);
+  const isV2 = rec.evaluator_version === 'v2';
+  const defendPlan = isV2 && coding && evaluation?.scorecard?.v2?.defend?.probes?.length ? evaluation.scorecard.v2.defend : null;
+  const staged = Boolean(coding?.stages?.length);
+  const talkRows = defendPlan ? qa.filter(t => t.stage !== 'defend') : qa;
+  const defendRows = defendPlan ? qa.filter(t => t.stage === 'defend') : [];
+  const qLabel = (t, i) => (t.kind === 'follow_up' ? 'Follow-up:' : t.stage === 'defend' && t.probe ? `${t.probe}.` : isV2 && t.kit_q ? `Q${t.kit_q}.` : `Q${t.question_number || i + 1}.`);
+  const notes = (t) => t.evaluator_notes ? (
+    <p className="text-xs text-slate-500"><span className="font-medium text-slate-600">Evaluator:</span> {t.evaluator_notes}
+      {num(t.technical_accuracy) != null && <span className="ml-1 tabular-nums">({Math.round(num(t.technical_accuracy))}/100)</span>}</p>
+  ) : null;
+
+  // What each stage showed, for the stage strip.
+  const g = coding?.grading;
+  const fixed = g?.status === 'graded' ? g.tickets.filter(t => t.state === 'fixed').length : coding?.tickets?.filter(t => t.status === 'done').length;
+  const reached = (coding?.tickets || []).filter(t => !['locked', 'not_reached'].includes(t.status)).length;
+  const runs = coding?.behavior?.testing?.runs;
+  const outcomes = {
+    ...(evaluated && talkRows.length ? { talk: `${talkRows.length} answer${talkRows.length === 1 ? '' : 's'}${isV2 ? ' · rated by the kit’s judges' : ''}` } : {}),
+    ...(coding ? { fix: `${fixed ?? 0} of ${reached || coding.tickets.length} ticket${(reached || coding.tickets.length) === 1 ? '' : 's'} fixed${g?.status === 'graded' ? ' in the final code' : ''}${runs != null ? ` · ${runs ? `ran the tests ${runs === 1 ? 'once' : runs === 2 ? 'twice' : `${runs} times`}` : 'never ran the tests'}` : ''}` } : {}),
+    ...(defendPlan ? { defend: `${defendPlan.probes.length} questions about their work · ${defendPlan.probes.filter(p => p.turns?.length).length} answered` } : {}),
+  };
+  const sections = [evaluated && talkRows.length && 'talk', coding && 'fix', defendPlan && 'defend'].filter(Boolean);
 
   return (
     <>
@@ -196,11 +265,16 @@ export default function ReviewPage({ roomId }) {
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 items-start">
         <div className="xl:col-span-2 space-y-6">
+          {staged && <StageStrip stages={coding.stages} outcomes={outcomes} sections={sections} />}
           {evalState === 'loading' && <Card><Loading label="Loading the evaluation…" /></Card>}
+          {evalState === 'live' && <Card><EmptyState icon={Radio} title="The interview is still running" description="It's evaluated when it ends. This page updates by itself." /></Card>}
           {evalState === 'pending' && <Card><Loading label="The AI evaluation is still being generated — this page updates automatically." /></Card>}
           {evalState === 'missing' && <Card><EmptyState title="No evaluation available" description="This interview had no recorded answers to evaluate." /></Card>}
 
-          {evalState === 'ready' && (
+          {evaluated && (isV2 ? (
+            <EvaluationV2 evaluation={evaluation} roomId={roomId} onShowAnswer={showAnswer} worked={coding?.behavior || null} showDefend={!defendPlan}
+              integrity={integrity?.summary || null} onShowIntegrity={toIntegrity} />
+          ) : (
             <>
               <Card>
                 <div className="flex flex-col sm:flex-row gap-6">
@@ -240,25 +314,48 @@ export default function ReviewPage({ roomId }) {
                   })}
                 </Card>
               )}
-
-              <Card title="Questions and answers" description="What the candidate said, with the evaluator's notes" bodyClassName="divide-y divide-slate-100">
-                {qa.filter(t => t.question || t.candidate_answer).length === 0 ? <EmptyState icon={MessageSquare} title="No transcript" /> : qa.filter(t => t.question || t.candidate_answer).map((t, i) => (
-                  <div key={i} className="px-5 py-4 space-y-2">
-                    <p className="text-sm font-medium text-slate-900"><span className="text-slate-400 mr-1">Q{t.question_number || i + 1}.</span>{t.question}</p>
-                    <p className="text-sm text-slate-700 bg-slate-50 rounded-lg px-3 py-2 border border-slate-100">{t.candidate_answer || <span className="italic text-slate-400">No answer</span>}</p>
-                    {t.evaluator_notes && (
-                      <p className="text-xs text-slate-500"><span className="font-medium text-slate-600">Evaluator:</span> {t.evaluator_notes}
-                        {num(t.technical_accuracy) != null && <span className="ml-1 tabular-nums">({Math.round(num(t.technical_accuracy))}/100)</span>}</p>
-                    )}
-                  </div>
-                ))}
-              </Card>
             </>
+          ))}
+
+          {evaluated && (
+            <Card id={staged ? 'stage-talk' : undefined} title={staged ? 'Talk · questions and answers' : 'Questions and answers'}
+              description={staged ? 'The kit’s questions and the candidate’s answers, with the evaluator’s notes' : 'What the candidate said, with the evaluator’s notes'}
+              bodyClassName="divide-y divide-slate-100">
+              {talkRows.length === 0 ? <EmptyState icon={MessageSquare} title="No transcript" /> : talkRows.map((t, i) => (
+                <React.Fragment key={t.question_number || i}>
+                  {t.stage === 'defend' && talkRows[i - 1]?.stage !== 'defend' && (
+                    <p className="px-5 py-2.5 bg-slate-50/80 flex items-center gap-1.5 text-[11.5px] text-slate-500">
+                      <FlaskConical size={12} className="text-brand-500" /> About their own work on the coding exercise (Defend) · rated against the record of that work
+                    </p>
+                  )}
+                  {isV2 ? <AnswerRow row={t} label={qLabel(t, i)} mark={mark}>{notes(t)}</AnswerRow> : (
+                    <div className="px-5 py-4 space-y-2">
+                      <p className="text-sm font-medium text-slate-900"><span className="text-slate-400 mr-1">{qLabel(t, i)}</span>{t.question}</p>
+                      <p className="text-sm text-slate-700 bg-slate-50 rounded-lg px-3 py-2 border border-slate-100">{t.candidate_answer || <span className="italic text-slate-400">No answer</span>}</p>
+                      {notes(t)}
+                    </div>
+                  )}
+                </React.Fragment>
+              ))}
+            </Card>
           )}
+
+          <CodingExercise id="stage-fix" roomId={roomId} summary={coding}
+            aiJudgment={(evaluation?.detailed_competencies || []).find(c => c.competency_id === 'task.ai_judgment')} />
+
+          {defendPlan && (
+            <Card id="stage-defend" title="Defend · questions about their work" bodyClassName="p-0"
+              description="Planned from the record of the candidate’s own coding work. Each rests on the facts shown, linked to their moments in the replay. Separate judges rated the answers against that record; the kit’s judges rated only the kit questions.">
+              <DefendStage plan={defendPlan} answers={defendRows} mark={mark} replayBase={`/manager/review/${roomId}/replay`}
+                t0={coding?.behavior?.began_ms ?? null} notes={notes} />
+            </Card>
+          )}
+
+          <IntegrityPanel roomId={roomId} report={integrity} onChange={setIntegrity} onShowAnswer={showAnswer} />
         </div>
 
         <div className="space-y-6 xl:sticky xl:top-6">
-          <DecisionPanel interview={interview} onSaved={(decision) => setInterview(iv => ({ ...iv, decision }))} />
+          <DecisionPanel interview={interview} integrity={integrity?.summary || null} onSaved={(decision) => setInterview(iv => ({ ...iv, decision }))} />
           {Object.keys(behavior).length > 0 && (
             <Card title="Communication">
               <div className="space-y-3">

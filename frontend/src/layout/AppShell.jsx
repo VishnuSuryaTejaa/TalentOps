@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { LayoutDashboard, Users, CalendarClock, ClipboardCheck, Scale, ServerCog, UserCog, ScrollText, LogOut, Menu, X, Briefcase, Link2, ClipboardList, ExternalLink } from 'lucide-react';
+import { LayoutDashboard, Users, CalendarClock, ClipboardCheck, Scale, ServerCog, UserCog, ScrollText, LogOut, Menu, X, Briefcase, Link2, ClipboardList, ExternalLink, Gauge, Code2 } from 'lucide-react';
 import { Link, navigate } from '../lib/router';
 import { useAuth } from '../lib/auth';
 import { API_BASE } from '../lib/api';
@@ -12,17 +12,20 @@ const RECRUITING = [
   { to: '/recruiter/candidates', label: 'Candidates', icon: Users },
   { to: '/recruiter/interviews', label: 'Interviews', icon: CalendarClock },
   { to: '/recruiter/job-boards', label: 'Job boards', icon: Link2 },
+  { to: '/recruiter/tasks', label: 'Coding tasks', icon: Code2 },
 ];
 const HIRING = [
   { to: '/manager', label: 'Overview', icon: LayoutDashboard, exact: true },
-  { to: '/manager/requests', label: 'Hiring requests', icon: ClipboardList },
+  { to: '/manager/requests', label: 'Hiring requests', icon: ClipboardList, also: ['/manager/jobs'] },
   { to: '/manager/interviews', label: 'Interview reviews', icon: ClipboardCheck, also: ['/manager/review'] },
   { to: '/manager/fairness', label: 'Fairness', icon: Scale },
+  { to: '/manager/tasks', label: 'Coding tasks', icon: Code2 },
 ];
 const ADMIN = [
   { to: '/admin', label: 'System health', icon: ServerCog, exact: true },
   { to: '/admin/users', label: 'Users & roles', icon: UserCog },
   { to: '/admin/audit', label: 'Email & activity log', icon: ScrollText },
+  { to: '/admin/evaluator', label: 'Evaluator health', icon: Gauge },
 ];
 
 export const NAV = {

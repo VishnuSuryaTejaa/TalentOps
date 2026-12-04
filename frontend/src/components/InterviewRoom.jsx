@@ -1,6 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Mic, MicOff, PhoneOff, CheckCircle, XCircle, Loader2, Clock, RotateCcw, Keyboard, Send, Volume2, ArrowRight } from 'lucide-react';
 import { BrandMark } from './visuals';
+import WorkspaceView from './workspace/WorkspaceView';
+import { interviewClient } from './workspace/clients';
+import { FullscreenGate, IntegrityNotice } from './integrity';
+import { useIntegrity } from './useIntegrity';
 
 /*
  * Candidate interview room.
@@ -27,6 +31,9 @@ const GIVE_UP_AFTER_MS = 5 * 60 * 1000;   // …and then the interview ends
 const POLL_MS = 20000;                    // notice if HR ends the interview
 
 const STAGE = { LOADING: 'loading', LOBBY: 'lobby', CONNECTING: 'connecting', LIVE: 'live', ENDED: 'ended', BLOCKED: 'blocked' };
+// Sent with the lobby's consent: the recording and the integrity checks the lobby lists (the consent
+// agent reads it as a yes; tests/test_integrity.py checks that it still does).
+const CONSENT_TEXT = 'Yes, I consent to the recorded interview and to the integrity checks described.';
 
 function pickRecorderMime() {
   if (typeof MediaRecorder === 'undefined') return null;
@@ -69,6 +76,9 @@ export default function InterviewRoom({ roomId }) {
   const [typing, setTyping] = useState(false);
   const [typedAnswer, setTypedAnswer] = useState('');
   const [progress, setProgress] = useState({ q: 0, max: 0 });
+  const [stages, setStages] = useState({ current: null, list: [] });   // Talk → Fix → Close (app/rooms/stages.py)
+  const [workspace, setWorkspace] = useState(null);                    // the coding stage's workspace token
+  const [codingOver, setCodingOver] = useState(false);                 // its stage ended (full screen no longer asked)
   const [remaining, setRemaining] = useState(null);
   const [connectionLost, setConnectionLost] = useState(false);
   const [endInfo, setEndInfo] = useState(null);
@@ -469,16 +479,41 @@ export default function InterviewRoom({ roomId }) {
     lastQuestionRef.current = data.question;
     setTranscript((data.transcript || []).map(t => ({ speaker: t.speaker, text: t.text })));
     setProgress({ q: data.progress?.q || data.turn, max: data.progress?.max || 0 });
+    setStages({ current: data.stage || null, list: data.stages || [] });
     if (data.remaining_seconds != null) setRemaining(data.remaining_seconds);
     if (data.resumed) setNotice('Welcome back — picking up where we left off.');
-    awaitingRef.current = true;
+    const coding = data.stage?.type === 'fix' && data.workspace?.token;
     stopListening();
+    if (coding) {
+      // The coding stage: no voice answers. The intro is spoken once, then the workspace takes over.
+      awaitingRef.current = false;
+      if (!data.resumed) { setAgentState('speaking'); await playInterviewer(data.question || {}); }
+      setAgentState('idle');
+      setCodingOver(false);
+      setWorkspace(data.workspace.token);
+      return;
+    }
+    setWorkspace(null);
+    awaitingRef.current = true;
     setAgentState('speaking');
     await playInterviewer(data.question || {});
     if (stageRef.current !== STAGE.LIVE || endingRef.current) return;
     if (!mutedRef.current) startListening(); else setAgentState('idle');
   }, [finishInterview, playInterviewer, startListening, stopListening]);
   applyStateRef.current = applyState;
+
+  // After the coding stage ends (all tickets fixed, time up or "I'm done"): back to the interviewer.
+  const workspaceClient = useMemo(() => (workspace ? interviewClient(roomId, workspace) : null), [roomId, workspace]);
+  // The integrity monitor: leaving the page or the window and a second screen, for the whole interview.
+  const recordIntegrity = useIntegrity(roomId, { live: stage === STAGE.LIVE });
+  const continueAfterCoding = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/rooms/${roomId}/session/continue`, { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.detail?.message || 'We couldn’t continue the interview. Refresh the page.');
+      await applyStateRef.current?.(data);
+    } catch (err) { setNotice(err.message); }
+  }, [roomId]);
 
   const endFor = useCallback(async (reason) => {
     if (endingRef.current) return;
@@ -531,7 +566,7 @@ export default function InterviewRoom({ roomId }) {
     } catch { /* ignore */ }
     setStage(STAGE.CONNECTING);
     try {
-      const data = await roomPost('start', { consented: true, text: 'Yes, I consent to the recorded interview.' }, { retries: 2 });
+      const data = await roomPost('start', { consented: true, text: CONSENT_TEXT }, { retries: 2 });
       if (data.status === 'ended' && data.reason === 'consent_denied') {
         setBlockedMsg('Consent is required to take this interview.');
         setStage(STAGE.BLOCKED);
@@ -608,9 +643,25 @@ export default function InterviewRoom({ roomId }) {
         </div>
         {stage === STAGE.LIVE ? (
           <div className="flex items-center gap-3 sm:gap-5">
-            {progress.max > 0 && (
+            {stages.list.length > 1 && (
+              <ol className="hidden lg:flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.14em]" aria-label="Interview stages">
+                {stages.list.map((s, i) => (
+                  <li key={s.id} aria-current={s.status === 'active' ? 'step' : undefined}
+                    className={`flex items-center gap-2 ${s.status === 'active' ? 'text-cream' : s.status === 'done' ? 'text-cream/40' : 'text-cream/25'}`}>
+                    {i > 0 && <span aria-hidden="true" className="text-cream/20">/</span>}
+                    {s.status === 'active' && <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-brand-500" />}
+                    {s.candidate_label}
+                  </li>
+                ))}
+              </ol>
+            )}
+            {stages.current?.type === 'fix' ? (
+              <span className="hidden md:inline font-mono text-[10px] uppercase tracking-[0.14em] text-signal-300">Coding exercise</span>
+            ) : stages.current?.type === 'close' ? (
+              <span className="hidden md:inline font-mono text-[10px] uppercase tracking-[0.14em] text-signal-300">Ask us anything</span>
+            ) : progress.max > 0 && (
               <div className="hidden md:flex items-center gap-3">
-                <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-cream/45">Q {String(Math.max(progress.q, 1)).padStart(2, '0')} / {String(progress.max).padStart(2, '0')}</span>
+                <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-cream/45">{stages.current?.type === 'defend' ? 'About your work · ' : 'Q '}{String(Math.max(progress.q, 1)).padStart(2, '0')} / {String(progress.max).padStart(2, '0')}</span>
                 <span className="flex gap-1">{Array.from({ length: progress.max }, (_, i) => <span key={i} className={`h-1 w-5 ${i < Math.max(progress.q, 1) ? 'bg-brand-500' : 'bg-white/12'}`} />)}</span>
               </div>
             )}
@@ -640,7 +691,7 @@ export default function InterviewRoom({ roomId }) {
               <div className="animate-fade-up">
                 <p className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-signal-300">(01) Interview room / Lobby</p>
                 <h1 className="display text-[44px] sm:text-[64px] mt-6">Hi {firstName}.<br /><span className="text-cream/35">Ready when you are.</span></h1>
-                <p className="mt-6 max-w-md text-[15px] leading-relaxed text-cream/60">This is a spoken interview for the <span className="text-cream">{room.role_title}</span> role. An AI interviewer asks each question out loud and you answer by speaking. Take your time; there are no trick questions.</p>
+                <p className="mt-6 max-w-md text-[15px] leading-relaxed text-cream/60">This is a spoken interview for the <span className="text-cream">{room.role_title}</span> role. An AI interviewer asks each question out loud and you answer by speaking. Take your time; there are no trick questions.{(room.stages || []).some(s => s.type === 'fix') && ' Part of it is a short coding exercise in the browser, so use a laptop or desktop.'}{(room.stages || []).some(s => s.type === 'defend') && ' Afterwards, the interviewer asks a few questions about your own work on it.'}{(room.stages || []).some(s => s.type === 'close') && ' At the end, there\'s time for your own questions about the role.'}</p>
               </div>
               <dl className="grid grid-cols-2 sm:grid-cols-3 border-t border-white/[0.08] animate-fade-up" style={{ animationDelay: '100ms' }}>
                 {[['When', room.slot_iso ? formatSlot(room.slot_iso) : 'Any time'], ['Length', `About ${room.duration_minutes} min`], ['Format', 'Voice, in browser']].map(([k, v], i) => (
@@ -690,9 +741,10 @@ export default function InterviewRoom({ roomId }) {
 
               <div>
                 <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-cream/45">02 / Consent</p>
+                <IntegrityNotice coding={(room.stages || []).some(s => s.type === 'fix')} />
                 <label className="mt-3 flex items-start gap-3 border border-white/10 hover:border-white/20 p-4 text-[13px] leading-relaxed cursor-pointer select-none transition-colors">
                   <input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} className="mt-[3px] w-4 h-4 shrink-0" />
-                  <span className="text-cream/65">I agree that this interview will be recorded and transcribed, and that my answers will be assessed by an AI system and reviewed by the hiring team. Members of the hiring team may follow the interview live and suggest topics to the interviewer.</span>
+                  <span className="text-cream/65">I agree that this interview will be recorded and transcribed, and that my answers will be assessed by an AI system and reviewed by the hiring team. Members of the hiring team may follow the interview live and suggest topics to the interviewer. I've read what this page notes, above.</span>
                 </label>
               </div>
 
@@ -714,7 +766,19 @@ export default function InterviewRoom({ roomId }) {
           </div>
         )}
 
-        {stage === STAGE.LIVE && (
+        {stage === STAGE.LIVE && workspaceClient && (
+          <div className="flex-1 min-h-0 flex flex-col h-[calc(100vh-4rem)]">
+            <FullscreenGate record={recordIntegrity} active={!codingOver}>
+              <WorkspaceView client={workspaceClient} onEnded={() => { setCodingOver(true); setTimeout(continueAfterCoding, 2500); }}
+                endedLabel="That's the end of the coding exercise."
+                endedActions={stages.list.some(s => s.type === 'defend' && s.status !== 'done') && (
+                  <p className="text-[13px] text-cream/55">Your interviewer is preparing a few questions about your work…</p>
+                )} />
+            </FullscreenGate>
+          </div>
+        )}
+
+        {stage === STAGE.LIVE && !workspaceClient && (
           <div className="flex-1 grid lg:grid-cols-[1fr_400px] min-h-0 max-h-[calc(100vh-4rem)]">
             <section className="relative flex flex-col items-center justify-center px-6 sm:px-10 py-10 gap-10 min-h-0">
               <VoiceRing state={muted && agentState === 'listening' ? 'muted' : agentState} level={micLevel} />

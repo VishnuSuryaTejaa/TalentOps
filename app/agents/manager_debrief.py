@@ -297,8 +297,14 @@ async def process_hr_debrief_turn(interview_id: str, hr_question: str) -> dict[s
     comp_lines = []
     for c in comps:
         cid = c.get("competency_id", "skill")
-        score = c.get("technical_accuracy", round(c.get("score", 0.0) * 100) if c.get("score") is not None else "N/A")
         quotes = ", ".join([f'"{q}"' for q in c.get("quotes", [])])
+        if "rating" in c:      # evaluation v2: 1-4 anchored ratings from independent judges
+            rating = f"{c['rating']:g}/4 ({c.get('confidence')} confidence)" if c.get("rating") is not None else "insufficient evidence"
+            must = " (must-have)" if c.get("must_have") else ""
+            comp_lines.append(f"  * {c.get('name') or cid}{must}: {rating} | Why: {c.get('rationale') or 'n/a'} | "
+                              f"Evidence quotes: {quotes or 'none'}")
+            continue
+        score = c.get("technical_accuracy", round(c.get("score", 0.0) * 100) if c.get("score") is not None else "N/A")
         comp_lines.append(f"  * Competency '{cid}': Score={score}% | Evidence Quotes: {quotes or 'Observed in Q&A turns'}")
     comp_str = "\n".join(comp_lines) if comp_lines else "General Technical Evaluation"
 
@@ -311,12 +317,21 @@ async def process_hr_debrief_turn(interview_id: str, hr_question: str) -> dict[s
             turn_eval_lines.append(f"  * Q: '{q}' | Candidate: '{a}' | Evaluator Note: {notes}")
     turn_eval_str = "\n".join(turn_eval_lines) if turn_eval_lines else "Q&A turns processed."
 
+    # Only real values: never fill a missing score or metric with a default number.
+    if rec.get("evaluator_version") == "v2":
+        overall_line = (f"- Overall Rating: {rec['overall_rating']:g}/4 (weighted across competencies with evidence)\n"
+                        if rec.get("overall_rating") is not None else "- Overall Rating: none (no verifiable evidence)\n")
+        overall_line += f"- Why this recommendation: {'; '.join(rec.get('reasons') or []) or 'n/a'}\n"
+    else:
+        score = rec.get("overall_suitability_score", rec.get("overall_fit"))
+        overall_line = f"- Overall Suitability Score: {score}%\n" if score is not None else ""
+    metrics_line = ("- Behavioral Metrics: " + ", ".join(f"{k}={v}" for k, v in metrics.items()) + "\n") if metrics else ""
     scorecard_summary = (
         f"Scorecard & Evaluation Overview:\n"
-        f"- Overall Suitability Score: {rec.get('overall_suitability_score', rec.get('overall_fit', 75.0))}%\n"
+        f"{overall_line}"
         f"- Hiring Recommendation: {rec.get('hiring_recommendation', 'N/A')}\n"
         f"- Executive Summary: {rec.get('executive_summary', 'N/A')}\n"
-        f"- Behavioral Metrics: Confidence={metrics.get('confidence_level', 0.85)}, Clarity={metrics.get('communication_clarity', 0.85)}, Structure={metrics.get('response_structure', 0.80)}, Engagement={metrics.get('candidate_engagement', 0.85)}\n"
+        f"{metrics_line}"
         f"- Detailed Competency Ratings & Evidence:\n{comp_str}\n"
         f"- Key Interview Q&A Turns & Evaluator Notes:\n{turn_eval_str}\n"
     )

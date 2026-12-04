@@ -116,6 +116,22 @@ async def load_room_rubric(room: InterviewRoom) -> dict[str, Any]:
     the role title / JD that HR entered when scheduling.
     """
     meta = room.metadata or {}
+    kit = meta.get("kit")
+    if isinstance(kit, dict) and kit.get("competencies"):
+        role_title = meta.get("role_title") or "this role"
+        return {
+            "standard": role_title,
+            "role_title": role_title,
+            "jd": meta.get("job_description") or role_title,
+            "role_id": meta.get("role_id", "r-default"),
+            "competencies": [
+                {"competency_id": c["id"], "name": c.get("name") or c["id"], "description": c.get("description", ""),
+                 "weight": c.get("weight"), "must_have": bool(c.get("must_have")), "anchors": c.get("anchors") or {},
+                 "keywords": []}
+                for c in kit["competencies"]
+            ],
+            "kit": {"version": kit.get("version"), "hash": kit.get("hash"), "origin": kit.get("origin")},
+        }
     if isinstance(meta.get("rubric"), dict) and meta["rubric"].get("competencies"):
         return meta["rubric"]
 

@@ -19,6 +19,8 @@ class ScheduleRequest(BaseModel):
     run_id: str | None = None          # pipeline run whose rubric should be used
     send_invite: bool = True
     application_id: str | None = None  # job application this interview belongs to
+    template: str = "qa"               # interview format (stages); see GET /api/interviews/formats
+    ai_policy: str | None = None       # the AI assistant in its coding stages: "pair", "explain" or "off"
 
 
 class RescheduleRequest(BaseModel):
@@ -48,6 +50,7 @@ async def schedule(req: ScheduleRequest):
             candidate_id=req.candidate_id, slot_iso=req.slot_iso, duration_minutes=req.duration_minutes,
             timezone_str=req.timezone, role_title=req.role_title, job_description=req.job_description,
             run_id=req.run_id, send_invite=req.send_invite, application_id=req.application_id,
+            template=req.template, ai_policy=req.ai_policy,
         )
     except Exception as exc:
         raise _http_error(exc)
@@ -55,6 +58,20 @@ async def schedule(req: ScheduleRequest):
         from app.api.routes.jobs import link_interview
         link_interview(req.application_id, result["interview"]["room_id"], result["interview"].get("slot_iso") or req.slot_iso)
     return result
+
+
+@router.get("/formats", dependencies=[Depends(require_roles("recruiter", "hiring_manager"))])
+async def formats(duration: int = 30):
+    """Interview formats (stage templates): their stages and minutes at this length, and whether they can run yet."""
+    from app.rooms import stages
+    from app.workspace.runner import runner_kind
+    formats = stages.catalog(max(5, min(int(duration), 180)))
+    if runner_kind() == "none":                   # coding formats need a sandbox runner on this server
+        for f in formats:
+            if stages.work_items(f["id"]):
+                f["available"], f["missing"] = False, sorted(set(f["missing"]) | {"sandbox"})
+                f["waiting_for"] = stages.missing_text(f["missing"])
+    return {"formats": formats, "default": stages.DEFAULT_TEMPLATE}
 
 
 @router.get("/scheduled", dependencies=[Depends(require_roles("recruiter", "hiring_manager"))])

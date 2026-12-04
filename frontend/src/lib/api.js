@@ -39,7 +39,7 @@ export async function api(path, { method = 'GET', body, headers = {}, raw = fals
     const detail = data?.detail;
     const message = typeof detail === 'string' ? detail
       : Array.isArray(detail) ? detail.map(d => d.msg).join(', ')
-      : `Request failed (${res.status})`;
+      : detail?.message || `Request failed (${res.status})`;
     throw new ApiError(message, res.status);
   }
   return data;

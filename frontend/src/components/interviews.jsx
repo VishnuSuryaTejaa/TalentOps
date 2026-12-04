@@ -77,22 +77,31 @@ export function CopyLinkButton({ url, label = 'Copy link', className = 'btn btn-
 }
 
 /* ── schedule dialog ────────────────────────────────────────────────────── */
-export function ScheduleModal({ open, onClose, onScheduled, candidateId: presetCandidate = '', roleTitle: presetRole = '', jobDescription: presetJd = '', runId = '', applicationId = '' }) {
+export function ScheduleModal({ open, onClose, onScheduled, candidateId: presetCandidate = '', roleTitle: presetRole = '', jobDescription: presetJd = '', runId = '', applicationId = '', jobId = '' }) {
   const [candidates, setCandidates] = useState([]);
   const [form, setForm] = useState({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
+  const [kit, setKit] = useState(undefined);       // the job's interview kit (undefined = loading / no job)
+  const [formats, setFormats] = useState([]);       // interview formats (stage templates) at this length
 
   useEffect(() => {
     if (!open) return;
-    setForm({ candidateId: presetCandidate, roleTitle: presetRole, jd: presetJd, slot: defaultSlot(), duration: 30, tz: BROWSER_TZ, sendInvite: true });
-    setError(''); setResult(null);
+    setForm({ candidateId: presetCandidate, roleTitle: presetRole, jd: presetJd, slot: defaultSlot(), duration: 30, tz: BROWSER_TZ, sendInvite: true, template: 'qa' });
+    setError(''); setResult(null); setKit(undefined);
     api('/api/candidates').then(d => setCandidates(d.candidates || [])).catch(() => setCandidates([]));
-  }, [open, presetCandidate, presetRole, presetJd]);
+    if (jobId) api(`/api/jobs/${jobId}/kit`).then(d => setKit(d.kit)).catch(() => setKit(null));
+  }, [open, presetCandidate, presetRole, presetJd, jobId]);
+
+  useEffect(() => {
+    if (!open || !form.duration) return;
+    api(`/api/interviews/formats?duration=${form.duration}`).then(d => setFormats(d.formats || [])).catch(() => setFormats([]));
+  }, [open, form.duration]);
 
   const set = (k) => (e) => setForm(f => ({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
   const selected = candidates.find(c => c.id === form.candidateId);
+  const format = formats.find(f => f.id === (form.template || 'qa'));
   const timezones = useMemo(() => Array.from(new Set([BROWSER_TZ, 'UTC', 'Asia/Kolkata', 'America/New_York', 'America/Los_Angeles', 'Europe/London', 'Europe/Berlin', 'Asia/Singapore', 'Australia/Sydney'])), []);
 
   const submit = async (e) => {
@@ -108,6 +117,7 @@ export function ScheduleModal({ open, onClose, onScheduled, candidateId: presetC
         candidate_id: form.candidateId, slot_iso: when.toISOString(), duration_minutes: Number(form.duration),
         timezone: form.tz, role_title: form.roleTitle.trim(), job_description: (form.jd || '').trim(),
         run_id: runId || null, send_invite: form.sendInvite, application_id: applicationId || null,
+        template: form.template || 'qa', ai_policy: format?.assistant ? (form.aiPolicy || 'pair') : null,
       } });
       setResult(d);
       onScheduled?.(d);
@@ -145,6 +155,21 @@ export function ScheduleModal({ open, onClose, onScheduled, candidateId: presetC
       </>}>
       <form id="schedule-form" onSubmit={submit} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {error && <div className="sm:col-span-2"><Notice tone="error">{error}</Notice></div>}
+        {jobId && kit !== undefined && (
+          <div className="sm:col-span-2">
+            {kit?.approved_version ? (
+              <Notice tone="info">
+                Questions come from the approved interview kit (v{kit.approved_version}). Every candidate for this job is asked the same ones.
+                {kit.status !== 'approved' && ' A newer draft is waiting for approval.'}
+              </Notice>
+            ) : (
+              <Notice tone="warning">
+                This job's interview kit isn't approved yet, so the interview can't be scheduled.{' '}
+                <a href={`/recruiter/jobs/${jobId}?tab=kit`} className="font-medium underline underline-offset-2">Open the interview kit</a>
+              </Notice>
+            )}
+          </div>
+        )}
         <div className="sm:col-span-2">
           <label htmlFor="s-cand" className="label">Candidate</label>
           <select id="s-cand" className="input" value={form.candidateId || ''} onChange={set('candidateId')}>
@@ -163,7 +188,8 @@ export function ScheduleModal({ open, onClose, onScheduled, candidateId: presetC
         </div>
         <div>
           <label htmlFor="s-dur" className="label">Duration</label>
-          <select id="s-dur" className="input" value={form.duration || 30} onChange={set('duration')}>
+          <select id="s-dur" className="input" value={format && !format.flexible ? format.minutes : form.duration || 30} onChange={set('duration')}
+            disabled={!!format && !format.flexible}>
             {DURATIONS.map(d => <option key={d} value={d}>{d} minutes</option>)}
           </select>
         </div>
@@ -173,10 +199,37 @@ export function ScheduleModal({ open, onClose, onScheduled, candidateId: presetC
             {timezones.map(t => <option key={t} value={t}>{t}</option>)}
           </select>
         </div>
-        <div className="sm:col-span-2">
-          <label htmlFor="s-jd" className="label">Focus areas <span className="font-normal text-slate-400">(optional — guides the AI interviewer)</span></label>
-          <textarea id="s-jd" rows={3} className="input" placeholder="Skills and responsibilities to probe…" value={form.jd || ''} onChange={set('jd')} />
-        </div>
+        {formats.length > 0 && (
+          <div className="sm:col-span-2">
+            <label htmlFor="s-format" className="label">Format</label>
+            <select id="s-format" className="input" value={form.template || 'qa'} onChange={set('template')}>
+              {formats.map(f => <option key={f.id} value={f.id} disabled={!f.available}>{f.name}{f.available ? '' : ` (needs ${f.waiting_for || 'parts not built yet'})`}</option>)}
+            </select>
+            {format && (
+              <p className="text-xs text-slate-500 mt-1.5">
+                {format.stages.map(st => `${st.label} ${st.minutes} min${st.scored ? '' : ' (not scored)'}`).join(' → ')}. {format.summary}
+              </p>
+            )}
+          </div>
+        )}
+        {format?.assistant && (
+          <div className="sm:col-span-2">
+            <label htmlFor="s-ai" className="label">AI assistant in the coding stage</label>
+            <select id="s-ai" className="input" value={form.aiPolicy || 'pair'} onChange={set('aiPolicy')}>
+              <option value="pair">Pair: explains, and suggests changes the candidate reviews</option>
+              <option value="explain">Explain: explains code and errors, never writes code</option>
+              <option value="off">Off: no assistant</option>
+            </select>
+            <p className="text-xs text-slate-500 mt-1.5">Every message and suggested change is logged for reviewers. The assistant never sees the hidden tests or which bugs were planted.</p>
+          </div>
+        )}
+        {!jobId && (
+          <div className="sm:col-span-2">
+            <label htmlFor="s-jd" className="label">Role details <span className="font-normal text-slate-400">(optional, used when scoring)</span></label>
+            <textarea id="s-jd" rows={3} className="input" placeholder="Skills and responsibilities the role needs…" value={form.jd || ''} onChange={set('jd')} />
+            <p className="text-xs text-slate-500 mt-1.5">Interviews that aren't for a job post use the general interview kit: the same questions on experience, problem solving, ownership, communication and learning for everyone.</p>
+          </div>
+        )}
         <label className="sm:col-span-2 flex items-center gap-2 text-sm text-slate-700">
           <input type="checkbox" className="w-4 h-4 accent-brand-600" checked={Boolean(form.sendInvite)} onChange={set('sendInvite')} />
           Email the invitation to the candidate

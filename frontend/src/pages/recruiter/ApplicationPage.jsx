@@ -153,7 +153,7 @@ export default function ApplicationPage({ appId }) {
         onDone={(d) => { setApp(a => ({ ...a, ...d.application })); if (d.email?.status && d.email.status !== 'skipped') setNotice({ tone: d.email.status === 'sent' ? 'success' : 'warning', text: d.email.status === 'sent' ? 'Status updated and candidate emailed.' : 'Status updated. The email was logged but not delivered (SMTP not set up).' }); load(); }} />
       <EmailCandidateModal open={emailOpen} onClose={() => setEmailOpen(false)} candidateId={app.candidate_id} applicationId={app.id} name={app.name} email={app.email} onSent={load} />
       <ScheduleModal open={scheduleOpen} onClose={() => { setScheduleOpen(false); load(); }} candidateId={app.candidate_id}
-        roleTitle={app.job?.title || ''} jobDescription={job ? [job.description, job.requirements].filter(Boolean).join('\n\n') : ''} applicationId={app.id} />
+        roleTitle={app.job?.title || ''} jobDescription={job ? [job.description, job.requirements].filter(Boolean).join('\n\n') : ''} applicationId={app.id} jobId={app.job?.id || ''} />
     </>
   );
 }

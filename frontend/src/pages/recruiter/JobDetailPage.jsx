@@ -5,6 +5,7 @@ import { Link } from '../../lib/router';
 import { Card, Loading, Notice, Tabs, relativeTime } from '../../components/ui';
 import { CopyLinkButton } from '../../components/interviews';
 import { JobStatusBadge, SOURCE_LABEL } from '../../components/hiring';
+import InterviewKitEditor from '../../components/InterviewKitEditor';
 import { ApplicationsTable } from './JobsPage';
 
 const FIELDS = ['title', 'department', 'location', 'workplace', 'employment_type', 'salary_range', 'summary', 'description', 'requirements'];
@@ -50,7 +51,8 @@ export default function JobDetailPage({ jobId }) {
   const [job, setJob] = useState(null);
   const [form, setForm] = useState(null);
   const [apps, setApps] = useState(null);
-  const [tab, setTab] = useState('post');
+  const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get('tab') || 'post');
+  const [kit, setKit] = useState(undefined);       // interview kit status for the tab label
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState(null);
@@ -58,6 +60,7 @@ export default function JobDetailPage({ jobId }) {
   const load = useCallback(() => {
     api(`/api/jobs/${jobId}`).then(d => {
       setJob(d.job); setForm(Object.fromEntries(FIELDS.map(k => [k, d.job[k] || ''])));
+      setKit(k => k === undefined ? d.job.kit : k);
       if (d.job.status !== 'draft') setTab(t => t === 'post' && d.job.applications > 0 ? 'applications' : t);
     }).catch(e => setError(e.message));
     api(`/api/applications?job_id=${jobId}`).then(d => setApps(d.applications)).catch(() => setApps([]));
@@ -124,9 +127,15 @@ export default function JobDetailPage({ jobId }) {
       {error && <div className="mb-4"><Notice tone="error" onClose={() => setError('')}>{error}</Notice></div>}
       {notice && <div className="mb-4"><Notice tone={notice.tone} onClose={() => setNotice(null)}>{notice.text}</Notice></div>}
 
-      <div className="mb-4"><Tabs value={tab} onChange={setTab} tabs={[{ id: 'post', label: 'Job post' }, { id: 'applications', label: 'Applications', count: apps?.length }]} /></div>
+      <div className="mb-4"><Tabs value={tab} onChange={setTab} tabs={[
+        { id: 'post', label: 'Job post' },
+        { id: 'kit', label: 'Interview kit', count: kit ? (kit.status === 'approved' ? `v${kit.version}` : 'draft') : undefined },
+        { id: 'applications', label: 'Applications', count: apps?.length },
+      ]} /></div>
 
-      {tab === 'applications' ? (
+      {tab === 'kit' ? (
+        <InterviewKitEditor jobId={jobId} onKitChange={k => setKit(k ? { status: k.status, version: k.version } : null)} />
+      ) : tab === 'applications' ? (
         <Card bodyClassName="p-0">{apps === null ? <Loading /> : <ApplicationsTable applications={apps} showJob={false} />}</Card>
       ) : (
         <div className="grid lg:grid-cols-[1fr_320px] gap-5 items-start">
@@ -144,7 +153,7 @@ export default function JobDetailPage({ jobId }) {
               <div><label className="label" htmlFor="j-sum">Short summary</label><textarea id="j-sum" rows={2} className="input" placeholder="Two sentences shown in job listings and on LinkedIn." value={form.summary} onChange={set('summary')} /></div>
               <div><label className="label" htmlFor="j-desc">Description</label><textarea id="j-desc" rows={12} className="input" placeholder={'About the role…\n\nWhat you\'ll do:\n- …'} value={form.description} onChange={set('description')} /></div>
               <div><label className="label" htmlFor="j-req">Requirements</label><textarea id="j-req" rows={8} className="input" placeholder={'- 5+ years of …\n- Nice to have: …'} value={form.requirements} onChange={set('requirements')} /></div>
-              <p className="text-xs text-slate-500">Tip: start lines with "- " for bullet points. The interview agent also uses the description and requirements to tailor its questions.</p>
+              <p className="text-xs text-slate-500">Tip: start lines with "- " for bullet points. The AI drafts the interview kit from the description and requirements.</p>
               <div className="flex justify-end"><button type="button" className="btn btn-primary" onClick={save} disabled={!dirty || !!busy}><Save size={16} /> {busy === 'save' ? 'Saving…' : 'Save changes'}</button></div>
             </div>
           </Card>

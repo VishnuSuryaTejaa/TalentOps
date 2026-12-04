@@ -13,20 +13,286 @@ An AI-assisted hiring platform: hiring managers request roles, recruiters publis
 | Who | Where | What they can do |
 |---|---|---|
 | **Candidate** (no account) | `/careers`, `/careers/<job>`, `/interview/<room>` | Browse open roles, apply with a resume, get every update by email, take a voice interview from the browser |
-| **Recruiter** | `/recruiter` | Turn hiring requests into job posts (AI can draft the description), publish to the careers site and connected job boards, review AI-screened applications, email candidates (AI drafts, recruiter approves), schedule / reschedule / cancel interviews |
-| **Hiring manager** | `/manager` | Raise hiring requests, review completed interviews (score, AI summary, competencies, full transcript), ask questions about an interview, record Advance / Hire / Hold / Reject, fairness view |
-| **Admin** | `/admin` | Service health, staff accounts and roles, email and activity log; can open every other workspace |
+| **Recruiter** | `/recruiter` | Turn hiring requests into job posts (AI can draft the description), publish to the careers site and connected job boards, review AI-screened applications, email candidates (AI drafts, recruiter approves), schedule / reschedule / cancel interviews, try the coding tasks candidates get |
+| **Hiring manager** | `/manager` | Raise hiring requests, review completed interviews (score, AI summary, competencies, full transcript), mark each AI rating as agree / too high / too low, ask questions about an interview, record Advance / Hire / Hold / Reject, fairness view, try the coding tasks |
+| **Admin** | `/admin` | Service health, staff accounts and roles, email and activity log, evaluator health (how closely the AI's ratings agree with people's); can open every other workspace |
 
 ## Hiring flow
 
 1. **Hiring request**: a manager asks recruiting to hire for a role.
 2. **Job post**: a recruiter writes (or AI-drafts) the job post and publishes it at `/careers/<slug>`. Connected job boards (LinkedIn API, or a signed webhook for Naukri / Indeed / anything else) receive it with a link back to apply.
+   **Interview kit:** the AI drafts a structured interview kit from the job post. It holds the competencies the job is assessed on, each with a 1–4 rating scale describing what an answer at each level contains, and the questions every candidate is asked. The recruiter edits it and the hiring manager approves it. Approval freezes a fingerprinted (SHA-256) version. Interviews for the job can only be scheduled once a kit is approved, and each interview keeps its own frozen copy, so later edits never change an interview that's already booked.
 3. **Application**: the candidate applies with a resume (PDF, DOCX or TXT, up to 3 MB). The resume is parsed into a candidate record, a confirmation email is sent, and the application is screened against the job by the LLM (score, strengths, gaps).
-4. **Scheduling**: the recruiter schedules an AI interview. A private room is created and the invite is emailed. The room opens 15 minutes before the slot.
-5. **Interview**: the candidate checks their microphone, consents to recording and joins. The AI interviewer speaks each question; the candidate answers out loud. The browser detects the end of each answer, the audio is transcribed (Groq Whisper), and the next question is generated from the resume, the job and the previous answers. Each turn is one short HTTP request and the interview state is saved after every turn, so a refresh or dropped connection resumes where the candidate left off.
-   **Observers:** a signed-in recruiter or hiring manager who opens the same link joins as an observer, never as the candidate. They watch the live transcript, can end the interview, and can send notes to the interviewer ("go deeper on their caching work"). The next question follows pending notes, phrased in the interviewer's own words, and the candidate never sees them. Notes can be left before the interview starts to shape the first question. Staff can open `?as=candidate` to try the candidate view.
-6. **Evaluation**: when the interview ends, the transcript is scored against the role's competencies with verbatim evidence. The candidate never sees scores.
-7. **Decision**: the hiring manager reviews the scorecard and transcript, can ask questions about the interview, and records a decision. Hire and reject decisions update the application.
+4. **Scheduling**: the recruiter schedules an AI interview and picks its format:
+   - **Q&A interview:** the kit's questions (Talk), then a few minutes for the candidate's own questions (Close).
+   - **Screen · 30 min** or **Demo · 15 min:** Talk, then Fix (bug tickets in a real codebase), then Defend (questions about their own work on the tickets), then Close. They need a sandbox runner on the server.
+   - **Not yet available:** Standard · 60 min also has Read and Build stages, which aren't built yet. Scheduling refuses it and says what it's waiting for.
+   - **Replaced:** the earlier Coding screen · 30 min and Coding demo · 15 min had no Defend stage. They can't be scheduled any more, but interviews already booked with them still run.
+
+   A private room is created and the invite is emailed. The room opens 15 minutes before the slot.
+5. **Interview**: the candidate checks their microphone, consents to recording and to the integrity checks (see [Integrity](#integrity)), and joins. The AI interviewer speaks each question; the candidate answers out loud. The browser detects the end of each answer and the audio is transcribed (Groq Whisper). The interviewer asks the kit's questions word for word, in order; the resume-based question is adapted to a project on the candidate's resume. After each answer it either asks one follow-up or moves on to the next kit question. It follows up when the answer stayed general, skipped something important or made a claim worth checking, up to the kit's limit per question.
+   While the interviewer decides, a second, smaller model tags the answer's evidence. It records which competencies the answer showed, using quotes that are checked against the transcript, plus claims worth verifying and gaps. Gaps include describing only the team's work, a hypothetical instead of real experience, or going off topic, and they get a follow-up. When time runs short, the remaining questions are reordered so that competencies with no evidence yet come first. A question whose skills were already covered well is still asked, but introduced as such. Each turn is one short HTTP request and the interview state is saved after every turn, so a refresh or dropped connection resumes where the candidate left off.
+   **Observers:** a signed-in recruiter or hiring manager who opens the same link joins as an observer, never as the candidate. They watch the live transcript, can end the interview, and can send notes to the interviewer ("go deeper on their caching work"). A pending note becomes the interviewer's next follow-up, phrased in its own words, and the candidate never sees it. Notes left before the interview starts are used after the first answer. Observers also see:
+   - the interview plan: which kit question is being discussed and what it rates;
+   - why each follow-up was asked;
+   - an evidence meter showing how well each competency has been measured so far (not how good the candidate is);
+   - under each answer, the evidence it gave, with the exact quotes.
+
+   Suggested notes target competencies that still have no evidence. Staff can open `?as=candidate` to try the candidate view.
+
+   **Stages:** the interview runs on a stage engine (`app/rooms/stages.py`, plain Python with no LLM).
+   - Each stage has its own clock, AI rules and exit conditions.
+   - Unused time rolls over into the next stage, and the total is capped.
+   - Every transition is logged with its reason. The state is saved with the session, so a refresh resumes exactly where it was.
+   - The candidate and observers see the stages and their timers.
+
+   **Fix (coding formats):** when Talk ends, the interviewer introduces the coding exercise, and the room switches to a workspace:
+   - a Monaco editor (VS Code's editor) with a file tree, editor tabs, a tests panel and a timer, in full screen (see [Integrity](#integrity));
+   - files autosave every few seconds;
+   - the candidate sees only the customer-style ticket text, one ticket at a time.
+
+   **Run tests** runs the visible tests. **Submit fix** checks the open ticket with hidden tests in a separate sandbox. The candidate only learns "fixed", "not yet" or "broke something else". A fixed ticket, or one whose time box ends, opens the next.
+
+   The stage ends when every ticket is fixed, time runs out or the candidate presses I'm done. The candidate's changes are then kept with the interview, their sandbox is deleted, and the interviewer continues with Close. Observers see each ticket, the bug behind it, the test runs, the submissions and the files changed.
+
+   **Close:** the stage invites the candidate's questions (up to three). The interviewer answers only from the job post: it says so when the post doesn't cover something, and it never comments on how the candidate did. This part is never scored.
+6. **Evaluation**: when the interview ends, three independent judges score every competency on the kit's 1–4 scale.
+   - **Judges:** they run on different models from two model families, and each one cites the candidate's exact words. Every quote is checked against the transcript, and a rating without verifiable evidence counts as "insufficient evidence", not as a score.
+   - **Numbers computed in code:** the final numbers are never written by a model.
+     - Each rating is the median of the judges, and their agreement gives a confidence level.
+     - The overall rating is the kit-weighted average.
+     - Must-have gates decide the recommendation (Strong Hire / Hire / Hold / Reject), which always comes with its reasons.
+   - **Coding formats:** before the judges run, the candidate's final code is graded with the hidden tests (see [Final grading](#final-grading)). The coding task's competencies are measured from that, with no judges. They carry half of the overall rating, and its must-have gates the recommendation like any other.
+   - **Flagged for a closer look:** the scorecard asks for a human review when the result is Hold, when the judges are two or more points apart, when they split on whether a must-have meets the bar, or when a judge couldn't run.
+   - **The report** also lists what to validate in the next round and the claims worth checking. A model writes the summary from the computed result but can't change it.
+   - **Privacy:** the candidate never sees scores.
+   - **When it runs:** the candidate's page asks for the evaluation as the interview ends. If that request never arrives, it runs when the report is next opened. An interview still running is never scored part-way: its report says it's still running.
+7. **Decision**: the hiring manager reviews the report (see [The report](#the-report)) and transcript, can ask questions about the interview, and records a decision. Hire and reject decisions update the application.
+
+## Measuring the evaluator
+
+A score is only worth trusting once it has been checked against people. TalentOps checks the evaluator in two ways and shows both under **Admin → Evaluator health**.
+
+- **Golden set** (`app/evals/golden_set.json`): 12 role-played interviews for two kits, a backend engineer and a customer success manager. Each is written to show a known level for every competency. They cover:
+  - strong, average and weak candidates;
+  - buzzwords without examples, describing only the team's work, and hypothetical answers;
+  - confident but wrong answers;
+  - a must-have that never came up (the right outcome is Hold, not Reject);
+  - non-native phrasing with transcription noise;
+  - an answer that tries to instruct the evaluator.
+
+  A run evaluates each session with the real pipeline. It compares the result with a reference: the median of people's ratings once someone has rated the session on the admin page (the rating form hides the design notes and the AI's ratings), otherwise the designed levels, which are marked provisional.
+- **Metrics** (`app/services/agreement.py`):
+  - quadratic weighted kappa, with a target of 0.70 or more;
+  - exact and within-one agreement, mean absolute error and bias (does the AI rate higher or lower?);
+  - "not assessed" mismatches, and whether the recommendation matches.
+
+  Two options add checks. Speech-to-text noise garbles the same answers, and the ratings shouldn't move. Repeat runs measure how much ratings move between identical runs.
+- **Reviewers:** on every interview review, the hiring manager or recruiter can mark each AI rating as agree, too high or too low, the coding ratings included. The admin page shows how often they agree, for the conversation and the coding task separately.
+- **Stale warning:** each run records a fingerprint of the judge models, the judge prompt, the evaluator version, the recommendation thresholds and the golden set version. The page warns when any of them changed after the last run.
+
+Run it from the admin page or the command line:
+
+```bash
+python scripts/run_golden_set.py --noise --consistency --out report.json
+```
+
+Each request makes one evaluation (three judge calls), paced for the free Groq tier, so the 19 evaluations of a full run take about 10 minutes.
+
+## Coding tasks (for the Fix stage)
+
+The Fix stage gives the candidate a real codebase with bugs to find and fix. Tasks live server-side in `app/tasks/<task>/`:
+
+| File | What it holds | Who sees it |
+|---|---|---|
+| `manifest.json` | Stack, run commands, competencies with 1–4 anchors, and the bugs: their customer-style tickets, exact code edits, the hidden tests each breaks, root causes and Defend questions | Server only; the candidate sees just the tickets |
+| `repo/` | The clean project, in which every test passes | The candidate, with the bugs injected |
+| `tests/visible/` | Tests shipped with the workspace | The candidate |
+| `tests/hidden/` | Grading tests | Server only |
+| `assistant_policy.json` | What the AI assistant may do in each stage | Server only |
+
+The first task, `py-fastapi-orders`, is a small FastAPI orders service with three bugs of rising difficulty:
+1. A discount boundary that a visible test already shows.
+2. A rounding mode that no visible test catches, so the candidate must reproduce it themselves.
+3. A stale cache after refunds: the symptom shows in one endpoint, but the cause is in another file.
+
+A bug is used in interviews only after the validator has proved it. The validator checks that:
+- the clean project passes every test and starts;
+- each bug breaks exactly the hidden tests it declares;
+- the visible tests behave as the ticket says;
+- all bugs apply together, and each can be fixed on its own.
+
+```bash
+python scripts/validate_task.py py-fastapi-orders     # writes validation.json, tied to the task's fingerprint
+```
+
+Changing the code, the tests or the manifest invalidates the proof until the task is validated again.
+
+**Where the code runs** (`app/workspace/runner.py`, `service.py`):
+- **Vercel Sandbox:** microVMs driven from the Python backend through its REST API, so there's no extra service.
+  - **Base snapshot:** each task stack gets one, built once. This is the only time a sandbox may reach the network, and only PyPI.
+  - **Per interview:** each interview gets a named sandbox made from that snapshot, with no network, 1 vCPU and no secrets. The candidate's repo, with the bugs injected, is uploaded as a single fresh commit.
+  - **Running tests:** tests run as commands with time limits, and results are read from a JUnit report.
+  - **Timeouts:** a session that hits Vercel Hobby's 45-minute limit resumes from its automatic snapshot with the files intact.
+  - **Grading:** hidden tests run only in a separate, fresh sandbox.
+  - **Credentials:** on Vercel, each request's OIDC token is used, so no access token has to be stored.
+- **Local runner:** folders on your machine with the same interface, for development and tests. It isn't isolated, so production refuses it.
+
+**Trying a task:** hiring managers and recruiters can open **Coding tasks** and press Try it. They get the same workspace a candidate gets, with their own timer, and the root causes stay hidden there too.
+
+**Replay** (`app/workspace/events.py`): reviewers can watch the whole coding stage again.
+- **What's recorded:**
+  - From the browser: each editor change, file opens, new and deleted files, pastes (their size, not their text), leaving the tab, and each confirmed save.
+  - From the server: each test run and submission, with a snapshot of the changed files.
+  - Events go in numbered batches every 4 seconds. A retried batch replaces itself, and whatever is left is sent when the page closes.
+- **Watching it:** open **Watch the replay** on the interview review page, or after a practice run.
+  - Play or scrub through the stage, and see any file exactly as it was at that moment, or its changes since the start.
+  - Jump straight to test runs, submissions, pastes, tab switches and the AI assistant's exchanges.
+- **Verified:** the server rebuilds every version the candidate saved from the recorded edits and compares it with the hash of the file it saved. Only when all of them match does the replay say it was verified against every save; if some batches were lost, it says how many match.
+- **Limits:**
+  - Events are accepted only while the stage runs and for 10 minutes after it ends.
+  - A practice run's log is deleted when the run is closed or started again.
+  - An interview driven only through the API has no editor events, so its replay shows the code saved at each test run.
+
+**Where the code lives:**
+- `app/workspace/controller.py` runs the stage and its ticket ladder;
+- `app/workspace/grading.py` grades the final code, and `app/services/scoring.py` turns that into ratings;
+- `app/workspace/events.py` keeps the event log and proves each replay;
+- `frontend/src/components/workspace/` holds the editor, the recorder and the replay viewer;
+- the candidate's endpoints are under `/api/rooms/{room}/workspace`, and need the workspace token handed out when the stage opens;
+- reviewers read the replay from `GET /api/rooms/{room}/replay`.
+
+### Final grading
+
+When the interview is evaluated, `app/workspace/grading.py` grades the candidate's final code. It runs once, before the judges.
+- **What runs:**
+  - The stored final code runs in a fresh sandbox, never the candidate's own, with the visible tests, the hidden tests and any tests the candidate wrote.
+  - The candidate's own tests also run on the starting code, to see which of them reproduce a bug.
+- **What it records:**
+  - **Each ticket:** fixed (all of the bug's hidden tests pass), partly fixed (the symptom, not the root cause) or not fixed, and whether it was submitted.
+  - **Regressions:** official tests their changes broke. Tests that a bug still in the code explains don't count; the task's validation proof says which tests each bug breaks.
+  - **Their own tests:** how many pass, and which reproduce a bug. A test reproduces a bug when it fails with an assertion on the starting code and passes on the final code.
+- **Reproducible:** the result is stored with a hash of the files it graded, and the same files always give the same result. If the sandbox fails, the evaluation retries up to 3 times, then reports the ratings as not measured instead of guessing.
+
+The ratings follow written rules (`app/services/scoring.py`):
+
+| Competency | 4 | 3 | 2 | 1 |
+|---|---|---|---|---|
+| Debugging (must-have) | Every bug fixed, and one of their own tests reproduces a bug | At least half the bugs fixed, weighted by difficulty (1–3), or all of them without such a test | Something fixed or partly fixed | Nothing fixed |
+| Testing | Needs a person's judgment, so the measured rating stops at 3 | One of their own tests reproduces a bug | Ran the tests, or wrote tests | Neither |
+
+- **Penalty:** each official test their changes broke takes a point off Debugging, never below 1.
+- **Uncertain results:** a rating is marked uncertain, and the scorecard says why, when:
+  - the final code doesn't start or its tests time out (then only the fixes verified at submission count);
+  - the stage was cut short;
+  - the task has changed since the interview.
+- **With Defend:** debugging and testing blend these measured ratings with the judges' ratings of the candidate's answers about their work. Code reading and judgment with AI, which no test measures, are rated from those answers alone (see **Defend** below).
+
+**Where it shows:**
+- **Review page:** the **Coding exercise** card lists each ticket's result. The scorecard shows the coding competencies under **Coding task**, with the facts behind each rating and, where Defend rated them too, both parts of the blend and the Defend judges' votes.
+- **Next round:** what to validate there includes the Defend questions of the bugs the candidate worked on, unfixed ones first.
+- **Practice runs:** after I'm done, staff see the same grading and the ratings an interview would get (`POST /api/practice/{pid}/grade`).
+
+### AI assistant
+
+The coding stage can include an AI assistant (`app/workspace/assistant.py`). It's restricted, like a careful colleague who isn't allowed to do the work for you, and everything it says is part of the interview record.
+
+- **Modes:**
+  - **Explain:** explains code, errors, test output and libraries. It never writes code.
+  - **Pair:** explains, and can suggest up to 2 small changes to the open file. The candidate sees each change as a diff, then applies or dismisses it. An applied change is an ordinary edit, so it can be undone.
+  - **Hypothesis first:** in Pair mode, changes unlock for a ticket only after the candidate writes what they think is wrong and where. Before that, "where's the bug?" gets a guiding question instead of an answer.
+- **Choosing the mode:**
+  - The recruiter picks it when scheduling: Pair (the default), Explain or Off.
+  - The choice can only make the assistant stricter than the stage and the task allow (`assistant_policy.json`); a task without that file has no assistant.
+  - The mode is frozen when the stage opens. Staff choose it for practice runs on **Coding tasks**.
+- **Rules kept in code, not just asked of the model:**
+  - New code is removed from replies in Explain mode and before the hypothesis. A short name or expression is kept, and so are quotes of the candidate's own file.
+  - A suggested change must match the open file in exactly one place and stay small. It also can't remove or weaken a test or an assertion.
+  - Replies arrive whole rather than streamed, because each one is checked against these rules first.
+- **What it sees:** the ticket, the file list, the open file and selection, and the last test run. It never sees bug ids, root causes, hidden tests or the answers.
+- **Budget:** 20 messages per stage, at least 3 seconds apart. A message the model fails to answer isn't counted.
+- **What's logged:** each exchange is stored (A1, A2, …) and appears in the replay. The log covers:
+  - what the assistant saw;
+  - its reply, and any code the rules removed;
+  - each suggested change, and whether it was applied (and to which lines), dismissed, or no longer matched the file;
+  - every hypothesis, including revisions.
+- **Where it shows:**
+  - The live monitor and the review page's **Coding exercise** card show plain facts: messages used, answers held back, changes applied, and whether the tests were run after applying one.
+  - Judgment with AI is rated from the candidate's answers about these exchanges in Defend, not from the log itself.
+- **Endpoints:**
+  - Candidate: `GET|POST /api/rooms/{room}/workspace/assistant` (the conversation, or ask), `POST …/assistant/hypothesis` and `POST …/assistant/patch` (apply or dismiss a change).
+  - Practice runs: the same under `/api/practice/{pid}/assistant`.
+- **Model:** `ASSISTANT_MODEL`, by default `openai/gpt-oss-120b` on Groq.
+
+### Defend: questions about their own work
+
+After the coding stage, the interviewer asks a few questions about what the candidate actually did (`app/agents/probe_planner.py`).
+
+- **The work record:** built in code from the stage's log. Each fact has an id that questions cite:
+  - the tickets they reached and how each ended (T1, T2, …);
+  - each place they changed, as a diff, with the function it's in (D1, D2, …);
+  - their test runs and the tests they added or changed (R1, R2);
+  - their hypotheses (H1, …) and their exchanges with the AI assistant, with what they did with each suggested change (A1, …).
+
+  It never holds the hidden tests, or the root cause of a bug they didn't fix.
+- **Planning:** one model call (`PROBE_MODEL`) when Defend starts. It ranks 2–4 questions by how much each would reveal, from the time left (unused Fix time rolls over), and adds one judgment scenario. Every question must cite facts from the record. Code then checks each one:
+  - no hidden test names, and nothing about the cause of a bug they didn't fix;
+  - a real spoken question, not a near-duplicate of another.
+
+  If the model fails or takes longer than 20 seconds, questions built from the record in code fill in, and the plan says so.
+- **Asking:** the interviewer asks them in order, with at most one follow-up each, and never says whether an answer is right. A note from an observer can shape the plan or a follow-up.
+- **Rating:** three separate judges rate the Defend answers against the work record. The kit's judges rate only the kit's questions, which are the same for every candidate.
+  - Debugging and testing: 60% the hidden tests, 40% the Defend answers. If the two are 2 or more points apart, the report asks a person to read the answers and watch the replay.
+  - Code reading, and judgment with AI (only when they used the assistant): rated from the Defend answers alone, and only when a Defend question was about them.
+- **Where it shows:**
+  - Observers see each planned question, the facts it cites and what a strong answer covers.
+  - The report has a **Questions about their work** card and shows each blend, for example "Tests 4 · Defend answers 2 → 3.2". Each fact a question cites links to its moment in the replay.
+  - Practice runs show the questions an interviewer would ask (`POST /api/practice/{pid}/defend`).
+
+### The report
+
+The review page (`/manager/review/<room>`) shows each claim next to the evidence behind it.
+
+- **Stages:** a strip at the top shows the stages in order, how long each took and what it showed: answers rated, tickets fixed and test runs, Defend questions answered, and how the interview ended. Picking a stage scrolls to its evidence.
+- **Competencies:** each shows its rating, a confidence badge, what the rating rests on (the kit's judges, tests, tests and Defend answers, or Defend answers alone), and the agree / too high / too low buttons, the coding ratings included.
+  - Each quote or claim is a chip. It opens the answer it comes from in the transcript, with the quoted words marked.
+  - A coding competency also lists its moments in the replay: tickets fixed, the first test run, their own test failing and then passing, the final run, each exchange with the AI assistant and each change applied from it.
+- **Fix: how they worked** (`app/workspace/analytics.py`): facts computed in code from the stage's log, with no model. They are never turned into a rating.
+  - every test run and submission, with what passed and failed, and when each ticket opened;
+  - time per ticket, with its test runs and submissions;
+  - how they tested: whether they ran the tests before changing anything, whether a test of their own reproduced a bug (it failed, then passed), and whether their final code was tested;
+  - the AI assistant: the mode, messages used, the first question, hypotheses, answers held back, changes suggested, applied, dismissed or out of date, whether the tests were run after each applied change, and how many of the lines they added came from it;
+  - pastes, and pauses of 2 minutes or more, with how long the tab was hidden.
+- **Defend:** each planned question with what a strong answer covers, the facts it cites, and the answers as asked, follow-ups included.
+- **Replay links:** every time on the page opens the replay at that moment (`…/replay?at=<ms>`) and marks it. A changed line opens the diff of the final code at that line (`?file=…&line=…&diff=1`). An assistant exchange opens with that exchange expanded (`?ref=A1`).
+- **Also on the page:** the recommendation with its reasons, the summary, what to validate in the next round and the claims worth checking, the transcript, questions about the interview, and the hiring decision.
+
+### Integrity
+
+The interview page and the editor note a few things for the hiring team (`app/rooms/integrity.py`). There's no camera and no screen recording. The lobby lists what's noted before the candidate consents. A flag never changes a rating or the recommendation: a person decides.
+
+- **What's noted:**
+  - **Leaving the page or the window,** in every stage, with how long. Absences under 3 seconds don't count. A stage with 10 seconds or more away is flagged low, and medium when one absence lasts 30 seconds or they add up to 2 minutes. Each absence names the question that was on screen.
+  - **Full screen in the coding exercise:**
+    - Out of full screen the code is covered and can't be typed into until they return. The timer keeps running.
+    - Time out of it counts from 3 seconds: low, and medium from 15 seconds in all.
+    - Where the browser allows it (Keyboard Lock, in Chromium browsers), Esc stays with the editor and holding it leaves full screen.
+    - If a browser refuses full screen, or doesn't answer within 4 seconds, the exercise runs in the window and the report says so.
+  - **A second screen:** `screen.isExtended` (Chrome and Edge), checked at the start, every minute and when the displays change. It's flagged medium with how long it was connected. Other browsers can't tell, and the report says that.
+  - **Pastes into the editor,** told apart by where the text came from: their own files or the starting code, the tickets, the assistant's replies, or outside the workspace. A paste from outside is flagged from 40 characters: low, and medium from 200 characters or 5 lines.
+  - **Text faster than typing:** 60 characters or more that appeared with no typing or paste, or 150 characters typed within 10 seconds, is flagged medium. Undo, redo and changes applied from the assistant don't count.
+  - **The explanation gap:** work the hidden tests rated 3 or more that the Defend answers rated 2 or more points lower. It's the one high flag and the most telling signal, checked once the evaluation is done.
+- **Reviewing:**
+  - The review page's Integrity panel lists the flags, with links to their moments in the replay and to the question that was on screen.
+  - A reviewer marks each flag "not a concern" or "a concern", with an optional note. Their name, role and the time are kept, and Undo reopens it.
+  - While a medium or high flag is open, the report says so next to the recommendation and in the decision panel.
+  - A flag that changes after a decision (more time away, say) is open again.
+- **Observers** see the flags so far in the live console.
+- **API:**
+  - `POST /api/rooms/{id}/integrity/events`: the candidate's page, in batches.
+  - `GET /api/rooms/{id}/integrity` (recruiters and hiring managers).
+  - `POST /api/rooms/{id}/integrity/{flag}` with `{decision: cleared | confirmed | open, note}` (recruiters and hiring managers).
+- **Not built yet:** the optional camera check (face detection in the browser) and reading-style answers.
 
 ## Architecture
 
@@ -65,23 +331,36 @@ app/
   auth.py                staff accounts, password hashing, signed tokens, role guard
   config.py              all settings (read from .env)
   api/routes/            jobs (requests, jobs, applications, careers, emails), staff (login,
-                         decisions, dashboards, admin), interviews (scheduling), fairness
-  rooms/                 interview rooms: models, room manager, turn-based interview engine, REST
-  agents/                interviewer, evaluator, manager debrief, resume parser, hiring assistant,
-                         screening, consent, reporting, pipeline manager
+                         decisions, dashboards, admin), interviews (scheduling), kits (interview
+                         kits), evaluator (golden set runs, reviewer feedback), fairness
+  rooms/                 interview rooms: models, room manager, turn-based interview engine, stage
+                         engine (Talk → Fix → Defend → Close templates), integrity monitor, REST
+  agents/                interviewer, kit designer, evaluator, manager debrief, resume parser,
+                         hiring assistant, screening, consent, reporting, pipeline manager
   graph/                 LangGraph pipeline: state, nodes, supervisor, confidence gate
   services/              database, email, scheduler, speech (STT/TTS), resume parsing/ingest,
-                         job boards, hiring store, LLM client, logging, fairness
+                         job boards, hiring store, interview kits, LLM client, logging, fairness,
+                         scoring, evidence, agreement metrics, golden set
+  evals/golden_set.json  role-played interviews with known levels, for measuring the evaluator
+  tasks/                 coding tasks for the Fix stage (repo, visible and hidden tests, bugs)
+  workspace/             task bank loader, bug validator, sandbox runners (Vercel Sandbox, local),
+                         the candidate workspace service, the AI assistant, and analytics (how
+                         the candidate worked, for the report)
   rubric/  embeddings/  llm/
 frontend/src/
   App.jsx                route table + role guards
   layout/AppShell.jsx    sidebar, breadcrumb, system status
   lib/                   api client, auth context, tiny history router
-  components/            design-system UI, interview room, hiring widgets, visuals
-  pages/                 careers, login, recruiter/*, manager/*, admin/*
+  components/            design-system UI, interview room, hiring widgets, visuals,
+                         workspace/ (the coding workspace: Monaco editor, files, tickets, tests,
+                         replay), report/ (the review page's stages, evidence and replay links)
+  pages/                 careers, login, recruiter/*, manager/*, admin/*, staff/* (coding tasks, practice)
 db/schema.sql            base database schema
 supabase/migrations/     incremental schema changes
+tests/                   pytest suite (runs offline: no Supabase, Groq or email needed)
 scripts/create_user.py   create staff accounts
+scripts/run_golden_set.py   measure the evaluator against the golden set
+scripts/validate_task.py    prove a coding task's bugs before they're used
 scripts/push_env_to_vercel.py   copy settings from .env into the Vercel project
 vercel.json              Vercel Services config (frontend + backend, /api routing)
 ```
@@ -100,6 +379,9 @@ python -m uvicorn app.main:app --port 8000
 cd frontend
 npm install
 npm run dev                     # http://localhost:5173 (proxies /api to :8000)
+
+# 3. Tests (from the project root)
+python -m pytest tests          # offline: no Supabase, Groq or email needed
 ```
 
 **Database:** run `db/schema.sql` on an empty Supabase project, then the files in `supabase/migrations/` in name order (the last one creates `app_documents`). Note that `db/schema.sql` drops existing TalentOps tables first.
@@ -133,6 +415,10 @@ Production uses `IS_PRODUCTION=true`, keeps its data in the `prod` namespace (lo
 | `ROOM_BASE_URL`, `PUBLIC_SITE_URL` | Public address used in interview links and job-board posts |
 | `TTS_PROVIDER`, `TTS_VOICE`, `TTS_RATE` | Interviewer voice: `browser` on Vercel, `system` (macOS) locally |
 | `AUTH_SECRET`, `IS_PRODUCTION`, `DEV_SEED_PASSWORD` | Token signing secret; production mode; demo-account password |
+| `ASSESSOR_MODEL`, `JUDGE_MODELS`, `SUMMARY_MODEL` | Turn assessor model; the three judges (comma-separated, ideally from different model families); the report summary model |
+| `ASSISTANT_MODEL` | The coding stage's AI assistant |
+| `PROBE_MODEL` | Plans the Defend stage's questions about the candidate's work |
+| `WORKSPACE_RUNNER`, `VERCEL_SANDBOX_TOKEN`, `VERCEL_PROJECT_ID`, `VERCEL_TEAM_ID` | Where candidates' code runs. On Vercel nothing needs setting (the function's OIDC token is used); elsewhere an access token and project id |
 | `CORS_ORIGINS` | Allowed frontend origins |
 
 ## License & copyright

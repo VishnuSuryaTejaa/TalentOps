@@ -1,15 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Eye, Clock, PhoneOff, Send, Loader2, XCircle, ArrowLeft, ArrowRight, CornerDownRight, Undo2, Lock, MessageSquarePlus } from 'lucide-react';
+import { Eye, Clock, PhoneOff, Send, Loader2, XCircle, ArrowLeft, ArrowRight, CornerDownRight, Undo2, Lock, MessageSquarePlus, Check, Fingerprint } from 'lucide-react';
 import { BrandMark } from './visuals';
 import { api, ApiError } from '../lib/api';
+import { assistantFacts, latestHypotheses } from './workspace/assistantFacts';
+import { plannedBy } from './workspace/defendPlan';
+import { CitedFact } from './workspace/DefendQuestions';
+import { IntegrityLive } from './report/IntegrityPanel';
+import { integrityReport } from './workspace/clients';
 
 /*
  * Observer console for recruiters and hiring managers.
  *
  * Signed-in staff who open an interview link land here instead of the candidate lobby:
  * they never start the interview. They watch the live transcript and can leave notes for the
- * AI interviewer ("go deeper on X", "ask about Y"); the interviewer follows pending notes in
- * its next question and each note shows which question used it. The candidate never sees them.
+ * AI interviewer ("go deeper on X", "ask about Y"); the interviewer turns pending notes into its
+ * next follow-up and each note shows where it was used. The candidate never sees them. The
+ * questions themselves come from the job's approved interview kit, shown here as the plan.
  *
  * Polls GET /api/rooms/:id/monitor (every few seconds while live), POST/DELETE notes,
  * POST /api/rooms/:id/end to stop the interview.
@@ -19,10 +25,240 @@ const SUGGESTIONS = [
   'Go deeper on their last answer',
   'Ask for a concrete example with numbers',
   'Move on to a new topic',
-  'Ask a system design question',
-  'Ask about working in a team',
-  'Make the next question simpler',
+  'Ask how they tested it',
+  'Ask what they would do differently',
+  'Ask about their own part, not the team\'s',
 ];
+
+const FOLLOW_UP_REASON = {
+  vague: 'the answer stayed general',
+  missing_detail: 'a key point was missing',
+  claim_to_check: 'checking a claim',
+  team_note: "following your team's note",
+  off_topic: 'bringing it back on topic',
+  team_only: 'asking for their own part',
+  hypothetical: 'asking for a real example',
+};
+
+function turnLabel(t, firstOfTurn, name, total, defendTotal) {
+  if (t.stage === 'close') return t.speaker === 'candidate' ? `${name} · their question` : 'Interviewer · their questions';
+  if (t.stage === 'fix') return t.speaker === 'candidate' ? `${name} · during the coding exercise` : 'Interviewer · coding exercise';
+  if (t.stage === 'defend') {
+    if (t.speaker === 'candidate') return `${name} · answer about their work${t.probe ? ` · ${t.probe}` : ''}`;
+    if (t.kind === 'follow_up') return `Interviewer · follow-up on ${t.probe}${FOLLOW_UP_REASON[t.reason] ? ` · ${FOLLOW_UP_REASON[t.reason]}` : ''}`;
+    return `Interviewer · about their work · ${t.probe}${defendTotal ? ` of ${defendTotal}` : ''}`;
+  }
+  if (t.speaker === 'candidate') return t.kit_q ? `${name} · answer · Q${t.kit_q}` : `${name} · answer ${t.turn}`;
+  if (t.kind === 'closing') return 'Interviewer · closing';
+  if (t.kind === 'follow_up') return `Interviewer · follow-up on Q${t.kit_q}${FOLLOW_UP_REASON[t.reason] ? ` · ${FOLLOW_UP_REASON[t.reason]}` : ''}`;
+  if (t.kind === 'question') return `Interviewer · question ${t.kit_q} of ${total}`;
+  return firstOfTurn ? `Interviewer · question ${t.turn}` : 'Interviewer';
+}
+
+const LEVEL = { none: ['No evidence', 0], thin: ['Thin', 1], solid: ['Solid', 2], strong: ['Strong', 3] };
+const FLAG_LABEL = {
+  no_experience: 'No direct experience',
+  team_only: "Team's work, not their own part",
+  hypothetical: 'Hypothetical, not real experience',
+  off_topic: 'Off topic',
+};
+
+/** How well each competency has been measured so far (not how good the candidate is). */
+function CoverageMeter({ rows, started }) {
+  if (!rows.length) return null;
+  return (
+    <div className="px-6 pt-4 pb-4 border-b border-white/[0.07]">
+      <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-cream/45 flex items-center justify-between gap-3">
+        <span>Evidence so far</span>
+        <span className="normal-case tracking-normal font-sans text-[11px] text-cream/35">how well each skill is measured</span>
+      </p>
+      <ul className="mt-3 space-y-2">
+        {rows.map(r => {
+          const [label, n] = LEVEL[r.level] || LEVEL.none;
+          const tone = n === 0 ? (r.must_have && started ? 'text-rose-300' : 'text-cream/35') : n === 1 ? 'text-amber-300' : 'text-emerald-300';
+          return (
+            <li key={r.id} className="grid grid-cols-[1fr_auto] gap-x-3 items-center text-[12px]"
+              title={r.evidence?.[0]?.quote ? `Strongest evidence: “${r.evidence[0].quote}”` : 'No evidence yet'}>
+              <span className="flex items-center gap-1.5 min-w-0 text-cream/75">
+                <span className="truncate">{r.name}</span>
+                {r.must_have && <span className="shrink-0 font-mono text-[9px] uppercase tracking-[0.1em] text-brand-400">must</span>}
+              </span>
+              <span className="flex items-center gap-2">
+                <span className="flex gap-[3px]">{[1, 2, 3].map(k => <span key={k} className={`h-1.5 w-4 ${k <= n ? (n >= 2 ? 'bg-emerald-400' : 'bg-amber-400') : 'bg-white/10'}`} />)}</span>
+                <span className={`w-[88px] whitespace-nowrap text-right font-mono text-[10px] uppercase tracking-[0.08em] ${tone}`}>{label}</span>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/** What one answer showed: competencies with how informative the evidence is, claims, flags. */
+function AnswerEvidence({ a }) {
+  if (!a) return null;
+  if (a.status !== 'ok') return <p className="mt-2 font-mono text-[9.5px] uppercase tracking-[0.12em] text-cream/30">Evidence tags unavailable for this answer</p>;
+  return (
+    <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+      {a.evidence.length === 0 && <span className="text-[11.5px] text-cream/40">No clear evidence in this answer</span>}
+      {a.evidence.map(e => (
+        <span key={`${e.competency_id}-${e.id}`} title={`“${e.quote}”`} className="inline-flex items-center gap-1.5 border border-white/10 px-2 py-0.5 text-[11.5px] text-cream/70">
+          {e.name}
+          <span className="flex gap-[2px]" aria-label={`evidence strength ${e.strength} of 3`}>{[1, 2, 3].map(k => <span key={k} className={`w-1 h-1 rounded-full ${k <= e.strength ? 'bg-emerald-400' : 'bg-white/15'}`} />)}</span>
+        </span>
+      ))}
+      {a.flags.map(f => <span key={f} className="px-2 py-0.5 text-[11px] text-amber-300 bg-amber-400/10 border border-amber-400/20">{FLAG_LABEL[f] || f}</span>)}
+      {a.claims.map((c, i) => <span key={`claim-${i}-${c.id}`} title={`“${c.quote}”`} className="px-2 py-0.5 text-[11px] text-signal-300 bg-signal-500/10 border border-signal-400/20">Claim to check: {c.claim}</span>)}
+    </div>
+  );
+}
+
+/** The approved kit questions for this interview: done, current, upcoming. */
+function PlanList({ plan, index, started, kind, followUps, kit }) {
+  if (!plan.length) return null;
+  return (
+    <div className="mt-5 border-t border-white/[0.08] pt-4">
+      <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-cream/40 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span>Interview plan</span>
+        {kit && <span className="normal-case tracking-normal font-sans text-[11.5px] text-cream/45">
+          {kit.origin === 'general' ? 'General kit' : `Kit v${kit.version}`}{kit.approved_by && kit.origin !== 'general' ? `, approved by ${kit.approved_by}` : ''} · up to {kit.max_follow_ups} follow-up{kit.max_follow_ups === 1 ? '' : 's'} each
+        </span>}
+        {kit?.hash && <span className="inline-flex items-center gap-1 normal-case tracking-normal" title="Fingerprint of the frozen kit this interview uses"><Fingerprint size={11} />{kit.hash.slice(0, 10)}</span>}
+      </p>
+      <ol className="mt-3 space-y-1.5">
+        {plan.map((p, i) => {
+          const done = started && i < index;
+          const current = started && i === index;
+          return (
+            <li key={p.qid} className={`grid grid-cols-[20px_34px_1fr] gap-2 items-start text-[12.5px] ${current ? 'text-cream' : done ? 'text-cream/45' : 'text-cream/60'}`}>
+              <span className="pt-[3px]">{done ? <Check size={12} className="text-emerald-400" /> : current ? <span className="block w-2 h-2 mt-[3px] rounded-full bg-brand-500 animate-pulse" /> : <span className="block w-2 h-2 mt-[3px] rounded-full border border-cream/25" />}</span>
+              <span className="font-mono text-[10.5px] pt-[2px]">Q{i + 1}</span>
+              <span className="min-w-0">
+                <span className={current ? '' : 'line-clamp-1'}>{p.text}</span>
+                <span className="block font-mono text-[9.5px] uppercase tracking-[0.1em] text-cream/35 mt-0.5">
+                  {p.competencies.join(' · ')}{p.kind === 'resume' ? ' · from resume' : ''}{current && kind === 'follow_up' ? ` · follow-up ${followUps}` : ''}
+                </span>
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
+const STAGE_END = {
+  required_done: 'finished', candidate_done: 'candidate was done', time_up: 'time ran out', turn_cap: 'question limit',
+  no_time: 'no time left', not_available: 'not available yet', completed: 'finished', candidate_ended: 'ended by the candidate',
+  recruiter_ended: 'ended by the hiring team', abandoned: 'candidate left', no_response: 'no response',
+};
+
+// The interview's stages (app/rooms/stages.py): planned minutes, the live clock, and how each one ended.
+function StageStrip({ stages, template, elapsed }) {
+  if (!stages?.length) return null;
+  return (
+    <div className="mt-5 border-t border-white/[0.08] pt-4">
+      <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-cream/40 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span>Stages</span>
+        {template?.name && <span className="normal-case tracking-normal font-sans text-[11.5px] text-cream/45">{template.name}</span>}
+        {template?.fallback_from && <span className="normal-case tracking-normal font-sans text-[11.5px] text-signal-300">Scheduled as {template.fallback_name || template.fallback_from}, which needs the coding workspace, so it runs as Q&A</span>}
+      </p>
+      <ol className="mt-3 flex gap-1.5">
+        {stages.map(s => {
+          const active = s.status === 'active';
+          const left = active && s.remaining_s != null ? s.remaining_s - elapsed : null;
+          return (
+            <li key={s.id} style={{ flexGrow: Math.max(1, s.minutes) }} aria-current={active ? 'step' : undefined}
+              className={`min-w-[96px] basis-0 border-t-2 pt-2 ${active ? 'border-brand-500' : s.status === 'done' ? 'border-emerald-400/60' : 'border-white/15'}`}>
+              <p className={`text-[12.5px] ${active ? 'text-cream' : s.status === 'pending' ? 'text-cream/60' : 'text-cream/45'}`}>
+                {s.label}{!s.scored && <span className="text-cream/35"> · not scored</span>}
+              </p>
+              <p className="font-mono text-[9.5px] uppercase tracking-[0.1em] text-cream/35 mt-0.5">
+                {active && left != null ? `${clock(left)} left` : s.status === 'done' ? `${clock(s.used_s)} · ${STAGE_END[s.end_reason] || s.end_reason}` : s.status === 'skipped' ? 'skipped' : `${s.minutes} min`}
+                {active && s.carry_s > 0 ? ` · +${clock(s.carry_s)} rolled over` : ''}
+              </p>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
+// The coding stage for observers: which bug is behind each ticket, and what the candidate has done.
+const TICKET_LABEL = { active: 'working on it', done: 'fixed', timed_out: 'time box ended', skipped: 'not finished', not_reached: 'not reached', locked: 'not open yet' };
+function FixPanel({ fix }) {
+  if (!fix) return null;
+  const tests = fix.runs.filter(r => r.kind === 'tests');
+  const submits = fix.runs.filter(r => r.kind === 'submit');
+  const last = tests[tests.length - 1];
+  return (
+    <div className="mt-5 border-t border-white/[0.08] pt-4">
+      <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-cream/40 flex flex-wrap gap-x-3">
+        <span>Coding exercise</span><span className="normal-case tracking-normal font-sans text-[11.5px] text-cream/45">{fix.task.title}</span>
+      </p>
+      <ol className="mt-3 space-y-1.5">
+        {fix.tickets.map(t => (
+          <li key={t.n} className="grid grid-cols-[34px_1fr_auto] gap-2 text-[12.5px] items-start">
+            <span className="font-mono text-[10.5px] text-cream/40 pt-[2px]">T{t.n}</span>
+            <span className={t.status === 'active' ? 'text-cream' : 'text-cream/60'}>{t.ticket_title}<span className="block font-mono text-[9.5px] uppercase tracking-[0.1em] text-cream/35 mt-0.5">Bug: {t.bug_title} · difficulty {t.difficulty}</span></span>
+            <span className={`font-mono text-[9.5px] uppercase tracking-[0.1em] pt-[3px] ${t.status === 'done' ? 'text-emerald-300' : t.status === 'active' ? 'text-signal-300' : 'text-cream/40'}`}>{TICKET_LABEL[t.status] || t.status}</span>
+          </li>
+        ))}
+      </ol>
+      <p className="mt-3 text-[12px] text-cream/50">
+        {tests.length ? `Ran the tests ${tests.length === 1 ? 'once' : tests.length === 2 ? 'twice' : `${tests.length} times`}` : 'No test runs yet'}{last ?` (last: ${last.passed} of ${last.total} passed)` : ''} · submitted {submits.length} fix{submits.length === 1 ? '' : 'es'}{submits.some(r => r.regressions) ? ' · one broke something else' : ''}
+        {fix.final?.changed?.length ? ` · changed ${fix.final.changed.join(', ')}` : ''}
+      </p>
+      {fix.assistant && <p className="mt-1.5 text-[12px] text-signal-100/70">{assistantFacts(fix.assistant).join(' ')}</p>}
+      {latestHypotheses(fix.assistant).map(h => (
+        <p key={h.ticket} className="mt-1 text-[12px] text-cream/55"><span className="font-mono text-[10.5px] text-cream/35 mr-1.5">T{h.ticket}</span>Hypothesis: “{h.text}”</p>
+      ))}
+    </div>
+  );
+}
+
+// The Defend stage for observers: the questions planned from the record of the candidate's own work, the
+// facts each one cites (the candidate never sees the record), and how far the interviewer has got.
+const PROBE_KIND = { work: 'their code', testing: 'testing', assistant: 'AI assistant', process: 'how they worked', scenario: 'judgment scenario' };
+function DefendPanel({ defend }) {
+  if (!defend?.probes?.length) return null;
+  const names = defend.competency_names || {};
+  return (
+    <div className="mt-5 border-t border-white/[0.08] pt-4">
+      <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-cream/40 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span>Questions about their work</span>
+        <span className={`normal-case tracking-normal font-sans text-[11.5px] ${defend.by === 'model' ? 'text-cream/45' : 'text-signal-300'}`}>{plannedBy(defend)} The candidate never sees the record.</span>
+      </p>
+      <ol className="mt-3 space-y-2">
+        {defend.probes.map((p, i) => {
+          const current = defend.active && i === defend.index;
+          const done = i < defend.index || (!defend.active && i === defend.index && p.answers > 0);
+          const missed = !defend.active && !done ? (i === defend.index ? 'not answered' : 'not reached') : '';
+          const followUps = (defend.decisions || []).filter(d => d.probe === p.id && d.action === 'follow_up').length;
+          return (
+            <li key={p.id} className={`grid grid-cols-[20px_34px_1fr] gap-2 items-start text-[12.5px] ${current ? 'text-cream' : done ? 'text-cream/45' : 'text-cream/60'}`}>
+              <span className="pt-[3px]">{done ? <Check size={12} className="text-emerald-400" /> : current ? <span className="block w-2 h-2 mt-[3px] rounded-full bg-brand-500 animate-pulse" /> : <span className="block w-2 h-2 mt-[3px] rounded-full border border-cream/25" />}</span>
+              <span className="font-mono text-[10.5px] pt-[2px]">{p.id}</span>
+              <span className="min-w-0">
+                <span className={current ? '' : 'line-clamp-1'}>{p.text}</span>
+                <span className="block font-mono text-[9.5px] uppercase tracking-[0.1em] text-cream/35 mt-0.5">
+                  {[PROBE_KIND[p.kind] || p.kind, ...(p.competencies || []).map(c => names[c] || c)].join(' · ')}
+                  {followUps ? ` · ${followUps} follow-up${followUps > 1 ? 's' : ''}` : ''}{missed ? ` · ${missed}` : ''}
+                </span>
+                {current && p.looks_for?.length > 0 && <span className="block mt-1.5 text-[12px] text-cream/55">A strong answer covers: {p.looks_for.join('; ')}</span>}
+                {current
+                  ? <ul className="mt-1.5 space-y-1">{p.cites.map(c => <CitedFact key={c.id} fact={c} dark />)}</ul>
+                  : p.cites?.length > 0 && <span className="mt-1 flex flex-wrap gap-1">{p.cites.map(c => <span key={c.id} title={c.text} className="px-1.5 font-mono text-[9.5px] text-signal-300/80 border border-signal-400/20">{c.id}</span>)}</span>}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
 
 const ROLE_LABEL = { recruiter: 'Recruiter', hiring_manager: 'Hiring manager', admin: 'Admin' };
 const ENDED = ['COMPLETED', 'EVALUATION_COMPLETE', 'EVALUATION_FAILED', 'USER_ENDED', 'CANCELLED', 'MISSED'];
@@ -99,6 +335,17 @@ export default function InterviewMonitor({ roomId }) {
 
   useEffect(() => { document.title = data ? `Observing · ${data.candidate_name} · TalentOps` : 'Observing · TalentOps'; }, [data]);
 
+  // The integrity monitor's flags so far (app/rooms/integrity.py): every 10 s while live, once after.
+  const [integrity, setIntegrity] = useState(null);
+  useEffect(() => {
+    if (!live && !ended) return undefined;
+    let alive = true;
+    const get = () => integrityReport(roomId).then(d => alive && setIntegrity(d)).catch(() => {});
+    get();
+    const t = live ? setInterval(() => { if (document.visibilityState === 'visible') get(); }, 10_000) : null;
+    return () => { alive = false; if (t) clearInterval(t); };
+  }, [roomId, live, ended]);
+
   const transcript = data?.session?.transcript || [];
   useEffect(() => {
     const el = scrollRef.current;
@@ -148,8 +395,26 @@ export default function InterviewMonitor({ roomId }) {
   };
 
   const remaining = data?.session?.remaining_seconds != null ? data.session.remaining_seconds - (now - fetchedAt) / 1000 : null;
-  const q = data?.session?.turn || 0;
-  const maxQ = data?.session?.max_questions || 0;
+  const plan = data?.session?.plan || [];
+  const coverageRows = data?.session?.coverage || [];
+  const assessmentByTurn = Object.fromEntries((data?.session?.assessments || []).map(a => [a.turn, a]));
+  const kitMode = plan.length > 0;
+  const inClose = data?.session?.stage?.type === 'close';
+  const inFix = data?.session?.stage?.type === 'fix';
+  const inDefend = data?.session?.stage?.type === 'defend';
+  const defend = data?.session?.defend;
+  const defendN = defend?.probes?.length || 0;
+  // While the coding stage hands over, the interviewer is planning its questions about the candidate's work.
+  const planning = inFix && data?.session?.thinking_about === 'next_stage';
+  const started = data?.session?.state && data.session.state !== 'NOT_STARTED';
+  const q = kitMode ? (started ? (data.session.plan_index || 0) + 1 : 0) : (data?.session?.turn || 0);
+  const maxQ = kitMode ? plan.length : (data?.session?.max_questions || 0);
+  const progress = inDefend && defendN ? { label: 'Work', q: (defend.index || 0) + 1, max: defendN } : { label: 'Q', q, max: maxQ };
+  // Note ideas that target competencies with no evidence yet (must-haves first).
+  const gapSuggestions = started && !['COMPLETED', 'CANCELLED'].includes(data?.status)
+    ? [...coverageRows].filter(r => r.level === 'none').sort((x, y) => Number(y.must_have) - Number(x.must_have)).slice(0, 2)
+      .map(r => `Ask for a concrete example of ${r.name.toLowerCase()}`)
+    : [];
   const reviewHref = me?.role === 'recruiter' ? '/recruiter/interviews' : `/manager/review/${roomId}`;
   const homeHref = me?.role === 'recruiter' ? '/recruiter' : me?.role === 'admin' ? '/admin' : '/manager';
 
@@ -186,10 +451,10 @@ export default function InterviewMonitor({ roomId }) {
     <Shell roomId={roomId} title={data.role_title} right={
       <div className="flex items-center gap-3 sm:gap-5">
         <StatusPill status={status} thinking={data.session.thinking} />
-        {live && maxQ > 0 && (
+        {live && progress.max > 0 && (
           <div className="hidden md:flex items-center gap-3">
-            <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-cream/45">Q {String(Math.max(q, 1)).padStart(2, '0')} / {String(maxQ).padStart(2, '0')}</span>
-            <span className="flex gap-1">{Array.from({ length: maxQ }, (_, i) => <span key={i} className={`h-1 w-4 ${i < q ? 'bg-brand-500' : 'bg-white/12'}`} />)}</span>
+            <span className="whitespace-nowrap font-mono text-[10px] uppercase tracking-[0.14em] text-cream/45">{progress.label} {String(Math.max(progress.q, 1)).padStart(2, '0')} / {String(progress.max).padStart(2, '0')}</span>
+            <span className="flex gap-1">{Array.from({ length: progress.max }, (_, i) => <span key={i} className={`h-1 w-4 ${i < progress.q ? 'bg-brand-500' : 'bg-white/12'}`} />)}</span>
           </div>
         )}
         {live && remaining != null && <span className="font-mono text-[12px] tabular-nums text-cream/80 flex items-center gap-1.5"><Clock size={12} className="text-cream/40" />{clock(remaining)}</span>}
@@ -216,7 +481,7 @@ export default function InterviewMonitor({ roomId }) {
               {[
                 ['Scheduled', when(data.slot_iso) || 'Any time'],
                 ['Length', `${data.duration_minutes} min`],
-                ['Answered', `${data.session.answered} of ${maxQ}`],
+                kitMode ? ['Questions', live ? (inDefend && defendN ? `${progress.q} of ${defendN} about their work` : `${q} of ${maxQ}`) : started ? `${data.session.answered} answers` : `${maxQ} planned`] : ['Answered', `${data.session.answered} of ${maxQ}`],
                 ['Last activity', live ? ago(data.session.last_activity, now) : ended ? 'Ended' : 'Not started'],
               ].map(([k, v]) => (
                 <div key={k} className="pr-3">
@@ -225,6 +490,12 @@ export default function InterviewMonitor({ roomId }) {
                 </div>
               ))}
             </dl>
+            <StageStrip stages={data.session.stages} template={data.session.template} elapsed={(now - fetchedAt) / 1000} />
+            <FixPanel fix={data.session.fix} />
+            <DefendPanel defend={defend} />
+            <IntegrityLive report={integrity} />
+            <PlanList plan={plan} index={inClose || inFix || inDefend ? plan.length : (data.session.plan_index || 0) + (ended ? 1 : 0)} started={started} kind={data.session.current_kind}
+              followUps={data.session.follow_ups_used || 0} kit={data.kit} />
           </div>
 
           {!live && !ended && (
@@ -232,7 +503,7 @@ export default function InterviewMonitor({ roomId }) {
               <span className="relative inline-flex w-3 h-3"><span className="absolute inset-0 rounded-full bg-signal-400 animate-ping opacity-60" /><span className="relative w-3 h-3 rounded-full bg-signal-400" /></span>
               <p className="mt-6 font-mono text-[10.5px] uppercase tracking-[0.14em] text-cream/45">{status === 'CANCELLED' ? 'Cancelled' : 'Waiting for the candidate'}</p>
               <h2 className="display text-[28px] mt-3">{data.join_window?.can_join ? `The room is open. ${data.candidate_name.split(' ')[0]} hasn't joined yet.` : opensAt && opensAt > now ? `The room opens in ${clock((opensAt - now) / 1000)}.` : 'The room is closed.'}</h2>
-              <p className="mt-4 text-[14px] leading-relaxed text-cream/55">This page updates on its own. Want the interviewer to start somewhere specific? Leave a note now and it shapes the very first question.</p>
+              <p className="mt-4 text-[14px] leading-relaxed text-cream/55">This page updates on its own. The questions come from the approved interview kit, the same for every candidate. Want something explored? Leave a note now and the interviewer follows it up after the first answer.</p>
               <a href={`/interview/${roomId}?as=candidate`} target="_blank" rel="noreferrer" className="mt-6 inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.12em] text-cream/40 hover:text-cream">Open the candidate's view (for testing) <ArrowRight size={12} /></a>
             </div>
           )}
@@ -245,9 +516,10 @@ export default function InterviewMonitor({ roomId }) {
                 return (
                   <li key={i} className="animate-fade-in max-w-[820px]">
                     <p className={`font-mono text-[9.5px] uppercase tracking-[0.14em] ${t.speaker === 'candidate' ? 'text-brand-400' : 'text-signal-300'}`}>
-                      {t.speaker === 'candidate' ? `${data.candidate_name.split(' ')[0]} · answer ${t.turn}` : firstOfTurn ? `Interviewer · question ${t.turn}` : 'Interviewer'}
+                      {turnLabel(t, firstOfTurn, data.candidate_name.split(' ')[0], maxQ, defendN)}
                     </p>
                     <p className={`mt-1.5 text-[15px] leading-relaxed ${t.speaker === 'candidate' ? 'text-cream/75 pl-4 border-l border-brand-500/40' : 'text-cream'}`}>{t.text}</p>
+                    {t.speaker === 'candidate' && <div className="pl-4"><AnswerEvidence a={assessmentByTurn[t.turn]} /></div>}
                     {used.map(n => (
                       <p key={n.id} className="mt-2 inline-flex items-start gap-1.5 text-[12px] text-signal-300/90 bg-signal-500/[0.08] border border-signal-400/20 px-2.5 py-1.5">
                         <CornerDownRight size={12} className="mt-[2px] shrink-0" /> Followed {n.author_name}'s note: “{n.text}”
@@ -259,8 +531,8 @@ export default function InterviewMonitor({ roomId }) {
               {live && (
                 <li className="flex items-center gap-2.5 font-mono text-[10.5px] uppercase tracking-[0.14em] text-cream/45">
                   {data.session.thinking
-                    ? <><Loader2 size={13} className="animate-spin text-signal-300" /> Interviewer is preparing question {q + 1}{pending.length ? ` · using ${pending.length} note${pending.length > 1 ? 's' : ''}` : ''}</>
-                    : <><span className="flex gap-1">{[0, 1, 2].map(k => <span key={k} className="w-1.5 h-1.5 bg-brand-400 animate-blink" style={{ animationDelay: `${k * 0.2}s` }} />)}</span> Waiting for {data.candidate_name.split(' ')[0]}'s answer to question {q}</>}
+                    ? <><Loader2 size={13} className="animate-spin text-signal-300" /> {planning ? 'Interviewer is preparing questions about their work' : inFix ? 'The coding workspace is busy (tests or a check)' : inClose ? 'Interviewer is replying' : kitMode ? 'Interviewer is deciding: follow up or move on' : `Interviewer is preparing question ${q + 1}`}{pending.length ? ` · using ${pending.length} note${pending.length > 1 ? 's' : ''}` : ''}</>
+                    : <><span className="flex gap-1">{[0, 1, 2].map(k => <span key={k} className="w-1.5 h-1.5 bg-brand-400 animate-blink" style={{ animationDelay: `${k * 0.2}s` }} />)}</span> {inFix ? `${data.candidate_name.split(' ')[0]} is working on the coding exercise` : inDefend && defendN ? `Waiting for ${data.candidate_name.split(' ')[0]}'s answer to ${data.session.current_kind === 'follow_up' ? 'the follow-up on ' : ''}${defend.probes[Math.min(defend.index || 0, defendN - 1)].id}` : inClose ? `Waiting for ${data.candidate_name.split(' ')[0]}: their questions for you (not scored)` : <>Waiting for {data.candidate_name.split(' ')[0]}'s answer to {kitMode && data.session.current_kind === 'follow_up' ? `the follow-up on question ${q}` : `question ${q}`}</>}</>}
                 </li>
               )}
             </ol>
@@ -285,20 +557,27 @@ export default function InterviewMonitor({ roomId }) {
 
         {/* ── right: notes to the interviewer ───────────────────────────── */}
         <aside className="flex flex-col min-h-0 border-t lg:border-t-0 lg:border-l border-white/[0.07] bg-ink-2/40">
+          <CoverageMeter rows={coverageRows} started={started} />
           <div className="flex items-center justify-between px-6 h-12 border-b border-white/[0.07] font-mono text-[10px] uppercase tracking-[0.14em] text-cream/45">
             <span className="flex items-center gap-2"><MessageSquarePlus size={13} /> Guide the interviewer</span>
             <span>{pending.length} waiting</span>
           </div>
 
-          {!ended ? (
+          {(inClose || inFix) && !ended ? (
+            <p className="px-6 py-5 border-b border-white/[0.07] text-[13px] leading-relaxed text-cream/55">
+              {inFix
+                ? 'The candidate is working on the coding exercise. The interviewer stays quiet until it ends, so notes aren\'t used now.'
+                : 'The candidate is asking their own questions now. The interviewer answers from the job post only, and this part isn\'t scored, so notes aren\'t used.'}
+            </p>
+          ) : !ended ? (
             <form onSubmit={sendNote} className="px-6 pt-5 pb-4 border-b border-white/[0.07]">
               <label htmlFor="note" className="sr-only">Note for the interviewer</label>
               <textarea id="note" rows={3} maxLength={500} value={draft} onChange={e => setDraft(e.target.value)}
                 onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) sendNote(e); }}
-                placeholder={live ? 'e.g. Ask how they tested the caching change' : 'e.g. Start with their Kafka project'}
+                placeholder={live ? 'e.g. Ask how they tested the caching change' : 'e.g. Ask about their Kafka project'}
                 className="w-full resize-none bg-ink border border-white/15 focus:border-signal-400/60 px-3 py-2.5 text-[13.5px] text-cream placeholder:text-cream/30 focus:outline-none" />
               <div className="mt-2 flex flex-wrap gap-1.5">
-                {SUGGESTIONS.map(s => (
+                {[...gapSuggestions, ...SUGGESTIONS].map(s => (
                   <button key={s} type="button" onClick={() => setDraft(s)} className="px-2 py-1 border border-white/10 hover:border-white/30 text-[11.5px] text-cream/60 hover:text-cream transition-colors">{s}</button>
                 ))}
               </div>
@@ -306,7 +585,7 @@ export default function InterviewMonitor({ roomId }) {
                 <button type="submit" disabled={!draft.trim() || sending} className="h-10 px-4 bg-signal-500 hover:bg-signal-600 text-white font-mono text-[10.5px] uppercase tracking-[0.12em] disabled:opacity-35 inline-flex items-center gap-1.5">
                   {sending ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />} Send note
                 </button>
-                <span className="text-[11.5px] text-cream/40">{live ? 'Used in the next question' : 'Used in the first question'}</span>
+                <span className="text-[11.5px] text-cream/40">{live ? 'Used in the next follow-up' : 'Used after the first answer'}</span>
               </div>
               {flash && <p className={`mt-3 text-[12.5px] ${flash.tone === 'error' ? 'text-rose-300' : 'text-emerald-300'}`}>{flash.text}</p>}
             </form>
@@ -315,13 +594,13 @@ export default function InterviewMonitor({ roomId }) {
           )}
 
           <ol className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
-            {notes.length === 0 && <li className="text-[12.5px] text-cream/40">No notes yet. Notes steer what the interviewer asks next; it phrases them naturally in its own words.</li>}
+            {notes.length === 0 && <li className="text-[12.5px] text-cream/40">No notes yet. A note becomes the interviewer's next follow-up, phrased in its own words. The kit questions themselves don't change.</li>}
             {[...notes].reverse().map(n => (
               <li key={n.id} className="border border-white/[0.08] px-3.5 py-3">
                 <p className="text-[13px] leading-relaxed text-cream/85">{n.text}</p>
                 <div className="mt-2 flex items-center gap-2 font-mono text-[9.5px] uppercase tracking-[0.12em]">
                   {n.status === 'applied'
-                    ? <span className="text-emerald-400">Used in Q{n.applied_turn}</span>
+                    ? <span className="text-emerald-400">Used · turn {n.applied_turn}</span>
                     : ended ? <span className="text-cream/35">Not used</span>
                     : <span className="text-amber-300">Waiting</span>}
                   <span className="text-cream/35 normal-case tracking-normal font-sans text-[11.5px]">· {n.author_name} · {ago(n.created_at, now)}</span>

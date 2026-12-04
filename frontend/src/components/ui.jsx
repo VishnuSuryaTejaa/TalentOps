@@ -47,9 +47,9 @@ export function PageHeader({ title, description, actions, eyebrow }) {
   );
 }
 
-export function Card({ title, description, actions, children, className = '', bodyClassName = 'p-5', index }) {
+export function Card({ id, title, description, actions, children, className = '', bodyClassName = 'p-5', index }) {
   return (
-    <section className={`card ${className}`}>
+    <section id={id} className={`card ${id ? 'scroll-mt-6' : ''} ${className}`}>
       {(title || actions) && (
         <header className="flex items-start justify-between gap-4 px-5 pt-4 pb-3.5 border-b hairline">
           <div className="min-w-0">

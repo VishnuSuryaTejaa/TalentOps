@@ -22,6 +22,7 @@ from app import auth
 from app.auth import require_roles
 from app.config import settings
 from app.services import hiring_store as store
+from app.services import interview_kits
 from app.services import job_boards
 
 logger = logging.getLogger("talentops.jobs")
@@ -59,10 +60,12 @@ class RequisitionIn(BaseModel):
     assigned_to: str = ""          # recruiter email; blank = any recruiter
 
 
-def _req_view(req: dict[str, Any], jobs_by_id: dict[str, dict], apps_by_job: dict[str, list]) -> dict[str, Any]:
+def _req_view(req: dict[str, Any], jobs_by_id: dict[str, dict], apps_by_job: dict[str, list],
+              kits_by_job: dict[str, dict] | None = None) -> dict[str, Any]:
     job = jobs_by_id.get(req.get("job_id") or "")
     out = dict(req)
-    out["job"] = {"id": job["id"], "status": job["status"], "slug": job["slug"]} if job else None
+    out["job"] = {"id": job["id"], "status": job["status"], "slug": job["slug"],
+                  "kit": interview_kits.summary((kits_by_job or {}).get(job["id"]))} if job else None
     out["applications"] = len(apps_by_job.get(job["id"], [])) if job else 0
     out["hired"] = sum(1 for a in apps_by_job.get(job["id"], []) if a["status"] == "hired") if job else 0
     return out
@@ -122,7 +125,8 @@ async def list_requisitions(user: dict = Depends(require_roles("hiring_manager",
     if user["role"] == "hiring_manager":
         reqs = [r for r in reqs if r["requested_by"]["email"] == user["email"]]
     jobs, apps = _indexes()
-    items = [_req_view(r, jobs, apps) for r in reqs]
+    kits = interview_kits.all_by_job()
+    items = [_req_view(r, jobs, apps, kits) for r in reqs]
     items.sort(key=lambda r: r["created_at"], reverse=True)
     return {"requisitions": items}
 
@@ -213,7 +217,9 @@ def _load_job(job_id: str) -> dict[str, Any]:
 @router.get("/api/jobs")
 async def list_jobs(user: dict = Depends(require_roles("recruiter", "hiring_manager"))) -> dict[str, Any]:
     _, apps = _indexes()
-    jobs = [_job_view(j, apps.get(j["id"], [])) for j in store.all_items("jobs")]
+    kits = interview_kits.all_by_job()
+    jobs = [{**_job_view(j, apps.get(j["id"], [])), "kit": interview_kits.summary(kits.get(j["id"]))}
+            for j in store.all_items("jobs")]
     jobs.sort(key=lambda j: j.get("updated_at") or j["created_at"], reverse=True)
     return {"jobs": jobs}
 
@@ -258,7 +264,7 @@ async def create_job(body: JobIn, user: dict = Depends(require_roles("recruiter"
 async def get_job(job_id: str, user: dict = Depends(require_roles("recruiter", "hiring_manager"))) -> dict[str, Any]:
     job = _load_job(job_id)
     apps = store.find("applications", lambda a: a["job_id"] == job_id)
-    return {"job": _job_view(job, apps)}
+    return {"job": {**_job_view(job, apps), "kit": interview_kits.summary(interview_kits.get(job_id))}}
 
 
 @router.patch("/api/jobs/{job_id}")

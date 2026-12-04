@@ -197,3 +197,6 @@ table tbody tr { transition: background-color .15s ease; }
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
   .reveal { opacity: 1; transform: none; }
 }
+
+/* The replay's line a report linked to (ReplayEditor). */
+.replay-focus-line { background: rgba(232, 100, 58, 0.16); box-shadow: inset 2px 0 0 #e8643a; }

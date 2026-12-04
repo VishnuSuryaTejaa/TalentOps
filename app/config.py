@@ -53,6 +53,26 @@ class Settings(BaseSettings):
     # Agent Configuration
     CONFIDENCE_THRESHOLD: float = 0.6
     K_ANONYMITY: int = 5
+    # Model that tags the evidence in each interview answer (app/agents/turn_assessor.py). A small,
+    # fast model on its own Groq rate limit; falls back to the main model if it's unavailable.
+    ASSESSOR_MODEL: str = "openai/gpt-oss-20b"
+    # Independent judges that rate each finished interview (app/agents/judges.py), comma-separated.
+    # Different models (and families) on separate Groq rate limits: disagreement is a real signal.
+    JUDGE_MODELS: str = "openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b"
+    # Writes the hiring manager's summary from the final, computed ratings.
+    SUMMARY_MODEL: str = "openai/gpt-oss-20b"
+    # The restricted AI assistant in the coding workspace (app/workspace/assistant.py).
+    ASSISTANT_MODEL: str = "openai/gpt-oss-120b"
+    # Plans the Defend stage's questions about the candidate's own coding work (app/agents/probe_planner.py).
+    PROBE_MODEL: str = "openai/gpt-oss-120b"
+
+    # Coding workspace (app/workspace/runner.py): where candidates' code runs. "auto" uses Vercel Sandbox
+    # when credentials are available and the local runner otherwise, but never the local runner in production.
+    WORKSPACE_RUNNER: str = "auto"              # auto | vercel | local
+    VERCEL_SANDBOX_TOKEN: str = ""              # a Vercel access token; on Vercel the function's OIDC token is used
+    VERCEL_PROJECT_ID: str = ""                 # needed with an access token (prj_…)
+    VERCEL_TEAM_ID: str = ""                    # team_…, when the project belongs to a team
+    WORKSPACE_DIR: str = "data/workspaces"      # local runner folders (development only)
 
     # Staff authentication (see app/auth.py)
     # Local fallback for staff accounts + hiring data when the app_documents table isn't available

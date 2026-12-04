@@ -17,11 +17,16 @@ import FairnessPage from './pages/manager/FairnessPage';
 import AdminOverview from './pages/admin/AdminOverview';
 import UsersPage from './pages/admin/UsersPage';
 import AuditPage from './pages/admin/AuditPage';
+import EvaluatorPage from './pages/admin/EvaluatorPage';
+import TasksPage from './pages/staff/TasksPage';
+import PracticePage from './pages/staff/PracticePage';
+import ReplayPage from './pages/staff/ReplayPage';
 import JobsPage from './pages/recruiter/JobsPage';
 import JobDetailPage from './pages/recruiter/JobDetailPage';
 import ApplicationPage from './pages/recruiter/ApplicationPage';
 import JobBoardsPage from './pages/recruiter/JobBoardsPage';
 import HiringRequestsPage from './pages/manager/HiringRequestsPage';
+import JobKitPage from './pages/manager/JobKitPage';
 import { CareersPage, JobPostPage } from './pages/careers/CareersPages';
 import { getToken } from './lib/api';
 
@@ -34,14 +39,18 @@ const ROUTES = [
   ['/recruiter/job-boards', JobBoardsPage, ['recruiter']],
   ['/recruiter/candidates', CandidatesPage, ['recruiter']],
   ['/recruiter/interviews', InterviewsPage, ['recruiter']],
+  ['/recruiter/tasks', TasksPage, ['recruiter']],
   ['/manager', ManagerOverview, ['hiring_manager']],
   ['/manager/requests', HiringRequestsPage, ['hiring_manager']],
+  ['/manager/jobs/:jobId/kit', JobKitPage, ['hiring_manager']],
   ['/manager/interviews', ReviewListPage, ['hiring_manager']],
   ['/manager/review/:roomId', ReviewPage, ['hiring_manager']],
   ['/manager/fairness', FairnessPage, ['hiring_manager']],
+  ['/manager/tasks', TasksPage, ['hiring_manager']],
   ['/admin', AdminOverview, []],
   ['/admin/users', UsersPage, []],
   ['/admin/audit', AuditPage, []],
+  ['/admin/evaluator', EvaluatorPage, []],
 ];
 
 function Redirect({ to }) {
@@ -56,6 +65,13 @@ function StaffApp({ path }) {
   if (path === '/login') return user ? <Redirect to={ROLE_HOME[user.role]} /> : <Login />;
   if (!user && (path === '/' || path === '')) return <Redirect to="/careers" />;
   if (!user) return <Redirect to={`/login${path && path !== '/' ? `?next=${encodeURIComponent(path)}` : ''}`} />;
+
+  const practiceReplay = match('/practice/:pid/replay', path);
+  if (practiceReplay) return <ReplayPage kind="practice" id={practiceReplay.pid} />;
+  const interviewReplay = match('/manager/review/:roomId/replay', path);
+  if (interviewReplay) return <ReplayPage kind="interview" id={interviewReplay.roomId} />;
+  const practice = match('/practice/:pid', path);
+  if (practice) return <PracticePage pid={practice.pid} />;      // full screen, like the candidate's workspace
 
   for (const [pattern, Page, roles] of ROUTES) {
     const params = match(pattern, path);

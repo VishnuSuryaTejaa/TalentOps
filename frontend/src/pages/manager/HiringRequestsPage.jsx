@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Plus, Briefcase, ExternalLink } from 'lucide-react';
+import { Plus, Briefcase, ExternalLink, ShieldCheck } from 'lucide-react';
 import { api } from '../../lib/api';
-import { PageHeader, Card, Loading, Notice, EmptyState, Modal, formatDateTime } from '../../components/ui';
+import { Link } from '../../lib/router';
+import { PageHeader, Card, Loading, Notice, EmptyState, Modal, Pill, formatDateTime } from '../../components/ui';
 import { RequestStatusBadge, PriorityBadge } from '../../components/hiring';
 
 const EMPTY = { title: '', department: '', location: '', workplace: 'On-site', employment_type: 'Full-time', headcount: 1, priority: 'normal', target_date: '', notes: '', assigned_to: '' };
@@ -64,6 +65,31 @@ export function useRequisitions() {
   return { items, error, reload };
 }
 
+/** Interview kit status for a request's job, with the way in to review and approve it. */
+function KitLine({ job }) {
+  const kit = job.kit;
+  const to = `/manager/jobs/${job.id}/kit`;
+  if (!kit) {
+    return <p className="mt-2 text-xs text-slate-500">Interview kit: not drafted yet. <Link to={to} className="text-brand-700 font-medium">Draft it now</Link></p>;
+  }
+  if (kit.status === 'draft') {
+    return (
+      <p className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+        <Pill tone="amber" pulse>Interview kit v{kit.version} needs your approval</Pill>
+        <Link to={to} className="btn btn-secondary btn-sm"><ShieldCheck size={13} /> Review kit</Link>
+        {kit.approved_version && <span className="text-slate-400">Interviews use v{kit.approved_version} until then.</span>}
+      </p>
+    );
+  }
+  return (
+    <p className="mt-2 text-xs text-slate-500 flex flex-wrap items-center gap-2">
+      <Pill tone="emerald">Interview kit v{kit.version} approved</Pill>
+      <span>{kit.questions} questions · {kit.competencies} competencies</span>
+      <Link to={to} className="text-brand-700 font-medium">View</Link>
+    </p>
+  );
+}
+
 export default function HiringRequestsPage() {
   const { items, error, reload } = useRequisitions();
   const [open, setOpen] = useState(false);
@@ -100,6 +126,7 @@ export default function HiringRequestsPage() {
                     Raised {formatDateTime(r.created_at)} · {r.assigned_to ? `Recruiter: ${r.assigned_to.name}` : 'Waiting for a recruiter'}
                     {r.target_date && ` · Fill by ${r.target_date}`}
                   </p>
+                  {r.job && <KitLine job={r.job} />}
                 </div>
                 <div className="flex items-center gap-4 text-sm">
                   {r.job && <span className="text-slate-600"><span className="font-semibold tabular-nums text-slate-900">{r.applications}</span> applicants{r.hired ? `, ${r.hired} hired` : ''}</span>}

@@ -1,0 +1,6 @@
+{
+  "fix": {"mode": "pair", "max_messages": 20, "hypothesis_gate": true,
+          "can_see": ["open file", "selection", "file tree", "visible test output", "ticket"],
+          "never_reveal": ["hidden tests", "the bug list", "root causes", "probe questions"]},
+  "defend": {"mode": "off"}
+}

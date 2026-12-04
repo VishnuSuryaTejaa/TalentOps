@@ -61,6 +61,29 @@ def create_app() -> FastAPI:
 
     app.add_middleware(FlushEventsMiddleware)
 
+    class VercelOidcMiddleware:
+        """On Vercel, each request carries the function's OIDC token; Vercel Sandbox calls use it
+        (app/workspace/runner.py), so no long-lived access token has to be stored."""
+
+        def __init__(self, app) -> None:
+            self.app = app
+
+        async def __call__(self, scope, receive, send) -> None:
+            token = None
+            if scope.get("type") == "http":
+                token = dict(scope.get("headers") or []).get(b"x-vercel-oidc-token")
+            if not token:
+                await self.app(scope, receive, send)
+                return
+            from app.workspace.runner import OIDC_TOKEN
+            reset = OIDC_TOKEN.set(token.decode("latin-1"))
+            try:
+                await self.app(scope, receive, send)
+            finally:
+                OIDC_TOKEN.reset(reset)
+
+    app.add_middleware(VercelOidcMiddleware)
+
     from fastapi.responses import JSONResponse
     from app.services.doc_store import DocStoreUnavailable
 
@@ -211,42 +234,49 @@ def create_app() -> FastAPI:
         if not records:
             records = await db.query("scorecards", candidate_id=interview_id)
 
-        evaluation_pending = False
+        evaluation_pending = interview_running = False
         target_room_id = interview_id
         target_cand_id = interview_id
         target_interview_id = interview_id
         rubric = {}
 
-        # Resolve real IDs from interview_rooms if direct query returned no records
-        if not records:
-            try:
-                rooms = await db.query("interview_rooms", room_id=interview_id)
-                if not rooms:
-                    rooms = await db.query("interview_rooms", interview_id=interview_id)
-                if rooms:
-                    r = rooms[0]
-                    target_room_id = r.get("room_id") or interview_id
-                    target_cand_id = r.get("candidate_id") or interview_id
-                    target_interview_id = r.get("interview_id") or interview_id
-                    rubric = (r.get("metadata") or {}).get("rubric") or {}
+        # The interview's room, when it has one: its real IDs, whether it has ended, and its evaluation.
+        try:
+            rooms = await db.query("interview_rooms", room_id=interview_id)
+            if not rooms:
+                rooms = await db.query("interview_rooms", interview_id=interview_id)
+            if rooms:
+                r = rooms[0]
+                target_room_id = r.get("room_id") or interview_id
+                target_cand_id = r.get("candidate_id") or interview_id
+                target_interview_id = r.get("interview_id") or interview_id
+                rubric = (r.get("metadata") or {}).get("rubric") or {}
 
-                    # Only this interview's scorecard — never another interview of the same candidate.
-                    if target_interview_id:
-                        records = await db.query("scorecards", interview_id=target_interview_id)
-                    if not records and target_room_id:
-                        records = await db.query("scorecards", interview_id=target_room_id)
-                    if not records and (r.get("metadata") or {}).get("evaluation_status") in ("queued", "pending", "running", "failed"):
-                        # Finished interviews are scored on demand (serverless: no background workers).
-                        from app.rooms.interview_engine import evaluate_room, expire_if_stale
-                        await expire_if_stale(r)
-                        outcome = await evaluate_room(str(r.get("room_id")))
-                        if outcome.get("status") == "running":
-                            evaluation_pending = True
-                        elif target_interview_id:
-                            records = await db.query("scorecards", interview_id=target_interview_id)
-            except Exception as exc:
-                logger.warning("Error resolving room for evaluation %s: %s", interview_id, exc)
+                from app.rooms.interview_engine import evaluate_room, expire_if_stale
+                await expire_if_stale(r)                        # an abandoned interview ends here
+                meta = r.get("metadata") or {}
+                # Scored once it has ended, never part-way, though staff can open the report while it runs.
+                interview_running = (meta.get("session") or {}).get("state") == "ACTIVE"
 
+                # Only this interview's scorecard — never another interview of the same candidate.
+                if not records and target_interview_id:
+                    records = await db.query("scorecards", interview_id=target_interview_id)
+                if not records and target_room_id:
+                    records = await db.query("scorecards", interview_id=target_room_id)
+                if not interview_running and meta.get("evaluation_status") in ("queued", "pending", "running", "failed"):
+                    # Finished interviews are scored on demand (serverless: no background workers). A scorecard
+                    # that's already there was made before the interview ended (by the fallback below, which
+                    # once ran for interviews in progress): the evaluation replaces it.
+                    outcome = await evaluate_room(str(r.get("room_id")))
+                    if outcome.get("status") == "running":
+                        evaluation_pending, records = True, []
+                    elif target_interview_id:
+                        records = await db.query("scorecards", interview_id=target_interview_id) or records
+        except Exception as exc:
+            logger.warning("Error resolving room for evaluation %s: %s", interview_id, exc)
+
+        if interview_running:
+            raise HTTPException(status_code=409, detail="The interview is still running. It's evaluated when it ends.")
         if not records and evaluation_pending:
             raise HTTPException(status_code=404, detail="Evaluation is still being generated. Please check back in a moment.")
 
@@ -398,7 +428,7 @@ def create_app() -> FastAPI:
         except Exception as e:
             raise HTTPException(status_code=500, detail=str(e))
 
-    for name in ("fairness", "interviews", "rooms", "staff", "jobs"):
+    for name in ("fairness", "interviews", "rooms", "staff", "jobs", "kits", "evaluator", "practice"):
         try:
             module = __import__(f"app.api.routes.{name}", fromlist=["router"])
             app.include_router(module.router)

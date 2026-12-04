@@ -1,0 +1,79 @@
+{
+  "id": "py-fastapi-orders",
+  "version": 1,
+  "title": "Orders service",
+  "summary": "A small FastAPI service that prices orders (discounts, tax, per-currency rounding) and handles refunds.",
+  "stack": {"language": "python", "framework": "fastapi", "python": "3.12",
+            "install": ["fastapi==0.115.0", "httpx==0.27.2", "pytest==8.3.3"]},
+  "levels": ["junior", "mid", "senior"],
+  "run": {
+    "test": ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider"],
+    "start_check": ["python", "-c", "import shop.api; assert shop.api.app.routes"],
+    "timeout_s": 60
+  },
+  "stages": {
+    "fix": {"bugs": ["bulk-discount-threshold", "rounding-half-up", "refund-summary-cache"], "ai_policy": "pair"}
+  },
+  "competencies": [
+    {"id": "debugging", "name": "Debugging", "weight": 0.35, "must_have": true,
+     "description": "Reproduces the problem, finds the root cause and fixes it without breaking anything else.",
+     "anchors": {"1": "Changes code or tests at random; the bug isn't fixed or something else breaks.",
+                 "2": "Fixes the symptom, or only after heavy hints; the root cause stays unclear.",
+                 "3": "Reproduces the bug, finds the root cause and fixes it cleanly.",
+                 "4": "Fixes the root cause quickly, explains why it happened and guards against it coming back."}},
+    {"id": "testing", "name": "Testing", "weight": 0.25, "must_have": false,
+     "description": "Uses and writes tests to reproduce the problem and prove the fix.",
+     "anchors": {"1": "Never runs or writes tests.", "2": "Runs the existing tests only.",
+                 "3": "Writes a test that reproduces the bug before or with the fix.",
+                 "4": "Writes focused regression tests, including the edge cases around the bug."}},
+    {"id": "code_reading", "name": "Code reading", "weight": 0.2, "must_have": false,
+     "description": "Finds their way around unfamiliar code and follows data through it.",
+     "anchors": {"1": "Can't locate the relevant code.", "2": "Finds it with help or by search alone.",
+                 "3": "Follows the request path from the API to the cause on their own.",
+                 "4": "Builds an accurate model of the service and spots related risks."}},
+    {"id": "ai_judgment", "name": "Judgment with AI", "weight": 0.2, "must_have": false,
+     "description": "Uses the assistant to go faster while checking what it suggests.",
+     "anchors": {"1": "Applies suggestions without reading them, including wrong ones.",
+                 "2": "Reviews some suggestions but misses wrong ones.",
+                 "3": "Checks suggestions against the code and tests before applying them.",
+                 "4": "Steers the assistant precisely and catches its mistakes."}}
+  ],
+  "bugs": [
+    {
+      "id": "bulk-discount-threshold", "title": "Discount boundary", "difficulty": 1, "category": "off_by_one",
+      "ticket": {"title": "Bulk discount missing at exactly ₹1,000",
+                 "body": "A customer's order came to exactly ₹1,000.00 before tax, but the invoice shows no bulk discount. Our pricing page says orders of ₹1,000 or more get 10% off. Orders above ₹1,000 look fine."},
+      "edits": [{"file": "shop/pricing.py", "find": "if subtotal >= BULK_DISCOUNT_THRESHOLD else", "replace": "if subtotal > BULK_DISCOUNT_THRESHOLD else"}],
+      "hidden_tests": ["test_discount_applies_at_exactly_the_threshold", "test_discount_in_yen_at_the_threshold"],
+      "visible_fails": true,
+      "root_cause": "pricing.price_order compares with > instead of >=, so a subtotal equal to the threshold gets no discount.",
+      "probes": ["How did you confirm the rule is 'or more' and not 'more than'?",
+                 "What other boundaries in pricing would you test now?"]
+    },
+    {
+      "id": "rounding-half-up", "title": "Rounding mode", "difficulty": 2, "category": "wrong_rounding",
+      "ticket": {"title": "Invoice tax is one paisa lower than our accountants calculate",
+                 "body": "Finance noticed that on some invoices the tax line is one paisa too low. Example: one item at ₹10.25 shows tax of ₹1.84 and a total of ₹12.09, but our accountants calculate ₹1.85 tax and ₹12.10. It also happens with yen orders. Most invoices are fine."},
+      "edits": [{"file": "shop/money.py", "find": "from decimal import ROUND_HALF_UP, Decimal", "replace": "from decimal import ROUND_HALF_EVEN, Decimal"},
+                {"file": "shop/money.py", "find": "rounding=ROUND_HALF_UP)", "replace": "rounding=ROUND_HALF_EVEN)"}],
+      "hidden_tests": ["test_tax_rounds_half_up_in_rupees", "test_tax_rounds_half_up_in_yen"],
+      "visible_fails": false,
+      "root_cause": "money.round_money uses banker's rounding (ROUND_HALF_EVEN), so amounts ending in exactly half a minor unit round down when the previous digit is even. The docstring still says half up.",
+      "probes": ["Why do most invoices come out right and only some are off?",
+                 "How did you reproduce it, given that no visible test failed?",
+                 "Would you round per line or once on the total, and why?"]
+    },
+    {
+      "id": "refund-summary-cache", "title": "Stale cache after refund", "difficulty": 3, "category": "stale_cache",
+      "ticket": {"title": "Refunds don't show on the order",
+                 "body": "When support refunds part of an order, the refund request succeeds, but the order page (GET /orders/{id}) still says the order is paid with nothing refunded. Customers are emailing us asking where their money is."},
+      "edits": [{"file": "shop/refunds.py", "find": "    store.save(order)\n    store.invalidate(order_id)\n", "replace": "    store.save(order)\n"}],
+      "hidden_tests": ["test_partial_refund_shows_on_the_order", "test_full_refund_marks_the_order_refunded"],
+      "visible_fails": false,
+      "root_cause": "refunds.refund saves the order but no longer invalidates the cached summary, so GET /orders/{id} keeps serving the summary cached when the order was created.",
+      "probes": ["Where does GET /orders/{id} get its data, and why was it stale?",
+                 "Why fix it in the refund path instead of turning the cache off?",
+                 "What else could leave the cache stale, and how would you catch it in tests?"]
+    }
+  ]
+}

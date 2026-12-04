@@ -1,0 +1,58 @@
+{
+  "task": "py-fastapi-orders",
+  "version": 1,
+  "fingerprint": "87795d1af6d6fa536df348d8912220c8d4a172a2e81e60092aff249be7665650",
+  "clean_ok": true,
+  "tests": {
+    "visible": 4,
+    "hidden": 10
+  },
+  "bugs": [
+    {
+      "id": "bulk-discount-threshold",
+      "ok": true,
+      "issues": [],
+      "hidden_failing": [
+        "test_discount_applies_at_exactly_the_threshold",
+        "test_discount_in_yen_at_the_threshold"
+      ],
+      "visible_failing": [
+        "test_orders_of_1000_get_the_bulk_discount"
+      ],
+      "difficulty": 1,
+      "estimate": 1
+    },
+    {
+      "id": "rounding-half-up",
+      "ok": true,
+      "issues": [],
+      "hidden_failing": [
+        "test_tax_rounds_half_up_in_rupees",
+        "test_tax_rounds_half_up_in_yen"
+      ],
+      "visible_failing": [],
+      "difficulty": 2,
+      "estimate": 2
+    },
+    {
+      "id": "refund-summary-cache",
+      "ok": true,
+      "issues": [],
+      "hidden_failing": [
+        "test_full_refund_marks_the_order_refunded",
+        "test_partial_refund_shows_on_the_order"
+      ],
+      "visible_failing": [],
+      "difficulty": 3,
+      "estimate": 2
+    }
+  ],
+  "ladder": [
+    "bulk-discount-threshold",
+    "rounding-half-up",
+    "refund-summary-cache"
+  ],
+  "combined_ok": true,
+  "problems": [],
+  "ok": true
+}
