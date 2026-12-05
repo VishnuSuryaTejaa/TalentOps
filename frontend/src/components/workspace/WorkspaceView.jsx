@@ -10,6 +10,7 @@ import { Play, Send, Flag, FilePlus2, Trash2, Loader2, CheckCircle2, XCircle, Lo
    whenever it changes (Fix to Build). */
 
 import { useRecorder } from './recorder';
+import { exampleTestPath, firstFile, isCodeFile, isTestFile } from './files';
 import AssistantPanel from './AssistantPanel';
 
 const CodeEditor = lazy(() => import('./CodeEditor'));
@@ -40,7 +41,6 @@ const FEATURE_STATE = {
 };
 const PLAN_MIN = 15;                          // the server's shortest plan (app/workspace/controller.py)
 const PLAN_MAX = 800;
-const isTestFile = (path) => /(^|\/)test_[^/]*\.py$|_test\.py$/.test(path);
 
 function Section({ title, action, children }) {
   return (
@@ -165,7 +165,7 @@ function FileTree({ files, active, dirty, onOpen, onDelete, disabled }) {
           {dir && <p className="px-2 py-1 font-mono text-[10.5px] text-cream/40">{dir}/</p>}
           {list.map(f => {
             const name = f.path.slice(dir ? dir.length + 1 : 0);
-            const Icon = f.path.endsWith('.py') ? FileCode2 : FileText;
+            const Icon = isCodeFile(f.path) ? FileCode2 : FileText;
             return (
               <div key={f.path} className={`group flex items-center gap-1.5 rounded-[6px] ${dir ? 'pl-5' : 'pl-2'} pr-1 h-7 text-[12.5px] cursor-pointer ${active === f.path ? 'bg-white/[0.08] text-cream' : 'text-cream/65 hover:bg-white/[0.04] hover:text-cream'}`}
                 onClick={() => f.editable && onOpen(f.path)} title={f.editable ? f.path : `${f.path} (too large or not text)`}>
@@ -288,8 +288,8 @@ export default function WorkspaceView({ client, onEnded, onStage, endedLabel = '
         const list = res?.result?.files || [];
         if (!alive) return;
         setFiles(list);
-        const start = list.find(f => f.path === 'README.md') || list.find(f => f.path.endsWith('.py'));
-        if (start) await openFile(start.path);
+        const start = firstFile(list.filter(f => f.editable !== false).map(f => f.path));
+        if (start) await openFile(start);
       } catch (err) { if (alive) fail(err); }
     })();
     return () => { alive = false; };
@@ -388,7 +388,7 @@ export default function WorkspaceView({ client, onEnded, onStage, endedLabel = '
     act('done', async () => { apply(await client.done()); });
   };
   const newFile = async () => {
-    const path = (window.prompt('New file (for example tests/test_my_case.py)') || '').trim();
+    const path = (window.prompt(`New file (for example ${exampleTestPath(files.map(f => f.path))})`) || '').trim();
     if (!path) return;
     try {
       if (files.some(f => f.path === path)) { await openFile(path); return; }     // never empty an existing file

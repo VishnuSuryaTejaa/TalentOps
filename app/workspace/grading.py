@@ -25,14 +25,13 @@ The result is facts, not ratings (app/services/scoring.py turns them into rating
                  mutants. A test counts when it passes on the reference; a seeded bug is caught when one
                  of those tests fails on it. The share caught is how strong their tests are.
     lint         new pyflakes warnings in the Python files they changed or added (warnings that were
-                 already in the starting code don't count)
+                 already in the starting code don't count); not measured for a JavaScript task yet
     activity     how often they ran the tests and submitted a fix
 
 It is stored with the workspace record (fix["grading"]) and computed once.
 """
 from __future__ import annotations
 
-import ast
 import datetime as dt
 import hashlib
 import json
@@ -41,7 +40,7 @@ from collections import Counter
 from typing import Any
 
 from app.rooms import stages
-from app.workspace import service, tasks
+from app.workspace import service, stacks, tasks
 from app.workspace.runner import SandboxError
 
 VERSION = 2                      # 2: the Build stage's feature, test strength and lint (build item 17)
@@ -94,49 +93,44 @@ def _seconds_between(a: str | None, b: str | None) -> int | None:
     return int((end - start).total_seconds()) if start and end else None
 
 
-def _test_names(text: str) -> set[str]:
-    try:
-        tree = ast.parse(text)
-    except (SyntaxError, ValueError):
-        return set()
-    return {n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-            and n.name.startswith("test")}
-
-
 def their_tests(task_id: str, files: dict[str, str], start: dict[str, str]) -> tuple[dict[str, str], dict[str, set[str] | None]]:
     """The candidate's own tests: new test files, plus tests they added to an official test file.
     Grading restores the official files, so a changed one is also run under a name of its own, where
     only the tests the official file doesn't have count as theirs.
     Returns (files to add to the box, {module: their test names, or None for all of them})."""
+    lang = tasks.language(task_id)
     extra: dict[str, str] = {}
     own: dict[str, set[str] | None] = {}
     for path in sorted(files):
-        if path not in start and tasks.is_test_file(path) and not path.startswith(f"{tasks.HIDDEN_DIR}/"):
-            own[tasks.module_of(path)] = None
+        if path not in start and tasks.is_test_file(path, lang) and not path.startswith(f"{tasks.HIDDEN_DIR}/"):
+            own[tasks.module_of(path, lang)] = None
     for path, official in tasks.visible_tests(task_id).items():
         theirs = files.get(path)
-        if tasks.is_test_file(path) and theirs is not None and theirs != official:
-            new = _test_names(theirs) - _test_names(official)
+        if tasks.is_test_file(path, lang) and theirs is not None and theirs != official:
+            new = stacks.test_names(theirs, lang) - stacks.test_names(official, lang)
             if new:
-                copy = path[:-3] + "__candidate.py"
+                copy = stacks.candidate_copy(path, lang)
                 extra[copy] = theirs
-                own[tasks.module_of(copy)] = new
+                own[tasks.module_of(copy, lang)] = new
     return extra, own
 
 
-def _support_files(added: dict[str, str]) -> dict[str, str]:
+def _support_files(added: dict[str, str], lang: str) -> dict[str, str]:
     """What the candidate added for their tests (test files and anything else under the test folder),
-    without files that could change how pytest runs."""
+    without files that could change how the tests run."""
     return {p: t for p, t in added.items()
-            if (tasks.is_test_file(p) or p.startswith(f"{tasks.VISIBLE_DIR}/"))
+            if (tasks.is_test_file(p, lang) or p.startswith(f"{tasks.VISIBLE_DIR}/"))
             and p.rsplit("/", 1)[-1] not in tasks.PROTECTED_NAMES and not p.endswith(".pth")
             and not p.startswith((f"{tasks.HIDDEN_DIR}/", f"{tasks.ACCEPTANCE_DIR}/"))}
 
 
-def lint(files: dict[str, str], start: dict[str, str]) -> dict[str, Any]:
+def lint(files: dict[str, str], start: dict[str, str], lang: str = stacks.PYTHON) -> dict[str, Any]:
     """New pyflakes warnings in the Python files the candidate changed or added. A warning the starting
     file already had doesn't count (matched by kind and message, not line, so moving code is fine).
-    pyflakes reads the code without running it."""
+    pyflakes reads the code without running it. A JavaScript task isn't linted yet."""
+    if lang != stacks.PYTHON:
+        return {"checked": False, "files": 0, "count": 0, "new": [], "unsupported": True,
+                "reason": "There's no linter for this task's language yet."}
     try:
         from pyflakes import api as flakes
     except ImportError:
@@ -177,7 +171,7 @@ async def _test_strength(task_id: str, fix: dict[str, Any], flow: dict[str, Any]
     feature = fix.get("feature")
     fid = feature["id"] if feature and feature["id"] in tasks.validated_features(task_id) else None
     base = tasks.reference_files(task_id, fid) if fid else tasks.repo_files(task_id)
-    tests = {**tasks.visible_tests(task_id), **_support_files(added), **copies}
+    tests = {**tasks.visible_tests(task_id), **_support_files(added, tasks.language(task_id)), **copies}
     seeded: list[tuple[str, dict[str, Any], dict[str, str]]] = []
     for n, t in enumerate(fix["tickets"], start=1):
         if _item(flow, t["item"]).get("status") in (None, "locked", "not_reached"):
@@ -228,8 +222,11 @@ async def _test_strength(task_id: str, fix: dict[str, Any], flow: dict[str, Any]
 def _reproduces(case: dict[str, Any] | None) -> bool:
     """A test that failed on an assertion: it checked the behaviour and found it wrong (not a test
     that merely couldn't import something the candidate added later)."""
-    return bool(case) and not case["passed"] and not case["skipped"] and not case.get("error") \
-        and (case.get("message") or "").lower().startswith("assert")
+    if not case or case["passed"] or case["skipped"] or case.get("error"):
+        return False
+    if "assertion" in case:                       # junit.parse_junit tells, for every runner
+        return bool(case["assertion"])
+    return (case.get("message") or "").lower().startswith("assert")
 
 
 async def grade(fix: dict[str, Any], flow: dict[str, Any] | None, runner: Any = None) -> dict[str, Any]:
@@ -259,9 +256,10 @@ async def grade(fix: dict[str, Any], flow: dict[str, Any] | None, runner: Any = 
                 else "The final code is too large to keep, so only its diff was stored."}
 
     start = tasks.workspace_files(task_id, ws["bugs"], require_validated=False)
+    lang = tasks.language(task_id)
     added = {p: t for p, t in files.items() if p not in start}
     copies, own = their_tests(task_id, files, start)
-    own_files = sorted([p for p in added if tasks.module_of(p) in own] + list(copies))
+    own_files = sorted([p for p in added if tasks.module_of(p, lang) in own] + list(copies))
     elsewhere = [p for p in own_files if not p.startswith(f"{tasks.VISIBLE_DIR}/")]   # the test folders run anyway
     box = (ws.get("box") or {}).get("name") or "box"
     # A bug reproduces when their test fails on the starting code. After Build, the starting code gets the
@@ -275,7 +273,7 @@ async def grade(fix: dict[str, Any], flow: dict[str, Any] | None, runner: Any = 
 
     def theirs(case: dict[str, Any]) -> bool:
         module = case["module"] if case["module"] in own else case["module"].rsplit(".", 1)[0]   # Test* classes
-        return module in own and (own[module] is None or case["name"].split("[", 1)[0] in own[module])
+        return module in own and (own[module] is None or stacks.case_name(case["name"], lang) in own[module])
 
     strength: dict[str, Any] | None = None
     try:
@@ -350,11 +348,11 @@ async def grade(fix: dict[str, Any], flow: dict[str, Any] | None, runner: Any = 
         "tickets": tickets,
         "suite": {"passed": sum(official.values()), "total": len(official), "failing": failing[:LISTED] if ran else []},
         "regressions": regressions[:LISTED], "regression_count": len(regressions),
-        "own_tests": {"files": [p.replace("__candidate.py", ".py") for p in own_files], "total": len(own_cases),
+        "own_tests": {"files": [stacks.original_of(p) for p in own_files], "total": len(own_cases),
                       "passed": sum(1 for c in own_cases if c["passed"]),
                       "failing": [c["name"] for c in own_cases if not c["passed"]][:LISTED],
                       "reproducing": reproducing, "checked": checked if own_files else None},
-        "feature": built, "test_strength": strength, "lint": lint(files, start),
+        "feature": built, "test_strength": strength, "lint": lint(files, start, lang),
         "output": "" if ran else result.get("output", "")[-OUTPUT_KEPT:],
         "stage_cut_short": bool(last.get("end_reason")) and last.get("end_reason") not in FINISHED,
     }

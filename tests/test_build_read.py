@@ -212,7 +212,8 @@ def test_standard_60_reads_the_code_fixes_a_bug_builds_the_feature_and_defends_i
 def test_staff_can_practise_the_feature_on_its_own(client):
     manager = _login(client, "manager@talentops.local")
     listing = client.get("/api/tasks", headers=manager).json()
-    assert [f["id"] for f in listing["tasks"][0]["features"] if f["validated"]] == [FEATURE]
+    task = next(x for x in listing["tasks"] if x["id"] == T)                        # the bank has several tasks
+    assert [f["id"] for f in task["features"] if f["validated"]] == [FEATURE]
 
     opened = client.post(f"/api/tasks/{T}/practice", headers=manager, json={"stage": "build"}).json()
     pid, view = opened["id"], opened["view"]

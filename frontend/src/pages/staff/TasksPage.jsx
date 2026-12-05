@@ -120,7 +120,7 @@ export default function TasksPage() {
               )}
             </div>}>
             <div className="flex flex-wrap items-center gap-2 text-[12px] text-slate-600">
-              <Pill tone="slate"><Code2 size={11} className="inline -mt-0.5 mr-1" />{t.stack.language} · {t.stack.framework}</Pill>
+              <Pill tone="slate"><Code2 size={11} className="inline -mt-0.5 mr-1" />{t.stack_label || `${t.stack.language} · ${t.stack.framework}`}</Pill>
               <span className="inline-flex items-center gap-1"><ShieldCheck size={13} className="text-emerald-600" /> {t.bugs.filter(b => b.validated).length} of {t.bugs.length} bugs validated</span>
               <span className="font-mono text-slate-400">v{t.version} · {t.fingerprint}</span>
             </div>

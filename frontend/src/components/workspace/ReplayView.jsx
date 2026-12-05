@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'rea
 import { Play, Pause, ShieldCheck, ShieldAlert, FileCode2, FileText, GitCompare, Eye, CheckCircle2, XCircle, Loader2 } from 'lucide-react';
 import { clock, featureVerdict, moments, prepare, stateAt } from './replay';
 import AssistantLog from './AssistantLog';
+import { isCodeFile } from './files';
 
 /* Replay of a coding stage: scrub or play through it, see the files exactly as they were at any
    moment (or their changes since the start), and jump to test runs, submissions, pastes, tab
@@ -112,7 +113,7 @@ export default function ReplayView({ data, focus = null }) {
           <p className="px-4 h-7 flex items-center font-mono text-[9.5px] uppercase tracking-[0.14em] text-cream/40">Files at this moment</p>
           {paths.map(p => {
             const changed = model.start[p] !== state.files[p];
-            const Icon = p.endsWith('.py') ? FileCode2 : FileText;
+            const Icon = isCodeFile(p) ? FileCode2 : FileText;
             return (
               <button key={p} type="button" onClick={() => setPinned(p === pinned ? null : p)}
                 className={`w-full flex items-center gap-1.5 px-4 h-7 text-[12px] text-left ${p === path ? 'bg-white/[0.08] text-cream' : 'text-cream/60 hover:text-cream'}`}>

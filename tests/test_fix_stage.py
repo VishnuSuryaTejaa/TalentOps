@@ -205,7 +205,7 @@ def _login(client, email):
 def test_staff_can_practise_a_task_through_its_ticket_ladder(client):
     manager, recruiter = _login(client, "manager@talentops.local"), _login(client, "recruiter@talentops.local")
     listing = client.get("/api/tasks", headers=manager).json()
-    task = listing["tasks"][0]
+    task = next(x for x in listing["tasks"] if x["id"] == "py-fastapi-orders")      # the bank has several tasks
     assert listing["runner"] == "local" and task["slots"] == [1, 2, 3] and "tickets" not in task
     first = task["bugs"][0]
     assert first["ticket_title"] == "Bulk discount missing at exactly ₹1,000" and first["base"] and first["validated"]

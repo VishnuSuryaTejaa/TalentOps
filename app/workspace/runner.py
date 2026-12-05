@@ -4,8 +4,13 @@
                        a minimal environment, time limits and capped output. It is NOT isolated, so it is
                        refused in production.
   VercelSandboxRunner  Vercel Sandbox (microVMs) through its REST API with httpx, no extra service:
-                       - a base snapshot per task stack, built once with network access only to PyPI;
+                       - a base snapshot per task stack, built once with network access only to PyPI
+                         (a Python task) or the npm registry (a JavaScript task);
                        - per interview, a named sandbox made from it: no network, 1 vCPU, no secrets.
+
+A JavaScript task's packages (its package-lock.json) go in node_modules beside the project folder, never
+inside it: Node finds them by looking up from the project, and they aren't part of the candidate's files.
+The local runner installs them once per lockfile under WORKSPACE_DIR/_bases and links each box to them.
 
 Both give the same operations on a Box (one machine): create, write_files, read_file, run, resume,
 destroy. app/workspace/service.py builds interviews on top of them.
@@ -24,8 +29,10 @@ import json
 import os
 import shutil
 import site
+import subprocess
 import sys
 import tarfile
+import threading
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -34,11 +41,19 @@ from typing import Any
 
 import httpx
 
+from app.workspace import stacks
+
 API = "https://api.vercel.com"
 MAX_OUTPUT = 64_000                 # characters kept of each output stream (the end, where summaries are)
 INTERVIEW_MAX_S = 45 * 60           # Vercel Hobby: a session lasts at most 45 minutes (it resumes from its snapshot)
 BASE_BUILD_TIMEOUT_S = 15 * 60
 PYPI_DOMAINS = ["pypi.org", "files.pythonhosted.org"]
+NPM_DOMAINS = ["registry.npmjs.org"]
+NODE_RUNTIME = "node24"
+# Installs a JavaScript task's locked packages: no install scripts, and no download cache left behind, so
+# the snapshot stays small.
+NPM_INSTALL = ("set -e; npm ci --ignore-scripts --no-audit --no-fund --loglevel=error --cache /tmp/talentops-npm; "
+               "rm -rf /tmp/talentops-npm")
 # Builds the task's Python environment. Vercel's python3.13 image has no ensurepip, so a venv can't
 # install its own pip: uv (present in Vercel's images) does it, with the system pip as a fallback.
 # No download cache, so the snapshot stays small.
@@ -114,6 +129,49 @@ def minimal_env(home: str) -> dict[str, str]:
             "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
 
 
+def base_key(stack: dict[str, Any], files: dict[str, str] | None = None) -> str:
+    """Names a task stack's base: a Python stack by its packages, a JavaScript one by its lockfile too."""
+    if stacks.language(stack) == stacks.PYTHON and not files:
+        return "py-" + hashlib.sha256(json.dumps(stack, sort_keys=True).encode()).hexdigest()[:16]
+    blob = json.dumps({"stack": stack, "files": files or {}}, sort_keys=True).encode()
+    return "js-" + hashlib.sha256(blob).hexdigest()[:16]
+
+
+_BUILDING = threading.Lock()
+
+
+def local_base(bases: Path, stack: dict[str, Any], files: dict[str, str]) -> Path:
+    """A JavaScript task's packages, installed once per lockfile on this machine (development and the
+    validator): bases/<key>/node_modules. Downloads from the npm registry the first time only."""
+    target = bases / base_key(stack, files)
+    if (target / ".ready").is_file():
+        return target
+    if "package-lock.json" not in files:
+        raise SandboxError("A JavaScript task needs base/package.json and base/package-lock.json.")
+    with _BUILDING:
+        if (target / ".ready").is_file():
+            return target
+        work = bases / f".build-{uuid.uuid4().hex[:8]}"
+        work.mkdir(parents=True)
+        try:
+            for name, text in files.items():
+                (work / clean_path(name)).write_text(text, encoding="utf-8")
+            done = subprocess.run(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error",
+                                   "--cache", str(bases / ".npm-cache")],
+                                  cwd=work, env={**minimal_env(str(bases)), "npm_config_update_notifier": "false"},
+                                  capture_output=True, text=True, timeout=BASE_BUILD_TIMEOUT_S)
+            if done.returncode != 0:
+                raise SandboxError(f"Installing the task's packages failed: {(done.stderr or done.stdout)[-500:]}")
+            (work / ".ready").write_text(json.dumps({"stack": stack, "built_at": time.time()}), encoding="utf-8")
+            if target.exists():
+                shutil.rmtree(target)
+            os.replace(work, target)
+        finally:
+            if work.exists():
+                shutil.rmtree(work, ignore_errors=True)
+    return target
+
+
 # ── local runner ─────────────────────────────────────────────────────────────
 
 class LocalRunner:
@@ -126,10 +184,14 @@ class LocalRunner:
     def _root(self, box: Box) -> Path:
         return Path(box.root)
 
-    async def ensure_base(self, stack: dict[str, Any]) -> str | None:
-        return None                       # the server's own interpreter and packages
+    async def ensure_base(self, stack: dict[str, Any], files: dict[str, str] | None = None) -> str | None:
+        """None for a Python task (the server's own interpreter and packages); for a JavaScript task, the
+        folder its packages were installed in."""
+        if stacks.language(stack) == stacks.PYTHON:
+            return None
+        return str(await asyncio.to_thread(local_base, self.base / "_bases", stack, files or {}))
 
-    def forget_base(self, stack: dict[str, Any]) -> None:
+    def forget_base(self, stack: dict[str, Any], files: dict[str, str] | None = None) -> None:
         return None
 
     async def create(self, name: str, *, snapshot_id: str | None = None, network: bool = False,
@@ -138,6 +200,8 @@ class LocalRunner:
         if home.exists():
             shutil.rmtree(home)
         (home / "workspace").mkdir(parents=True)
+        if snapshot_id:                   # a JavaScript task's packages, beside the project
+            (home / "node_modules").symlink_to(Path(snapshot_id) / "node_modules", target_is_directory=True)
         return Box(self.kind, name, home=str(home), root=str(home / "workspace"), python=sys.executable)
 
     async def resume(self, box: Box) -> Box:
@@ -252,18 +316,26 @@ class VercelSandboxRunner:
 
     # machines
 
-    async def ensure_base(self, stack: dict[str, Any]) -> str | None:
+    async def ensure_base(self, stack: dict[str, Any], files: dict[str, str] | None = None) -> str | None:
         """The snapshot every interview of this stack starts from: a Python environment with the task's
-        packages installed. Built once (the only time a sandbox may reach the network, and only PyPI)."""
-        key = self._base_key(stack)
+        packages installed, or a JavaScript task's locked packages in node_modules beside the project.
+        Built once (the only time a sandbox may reach the network, and only PyPI or the npm registry)."""
+        key = base_key(stack, files)
         cached = self.base_store.get(key) if self.base_store is not None else None
         if cached:
             return cached["snapshot_id"]
         name = f"base-{key}-{uuid.uuid4().hex[:8]}"         # names are unique per project
-        box = await self.create(name, network=True, timeout_s=BASE_BUILD_TIMEOUT_S, persistent=False, runtime="python3.13")
+        python = stacks.language(stack) == stacks.PYTHON
+        box = await self.create(name, network=True, timeout_s=BASE_BUILD_TIMEOUT_S, persistent=False,
+                                runtime="python3.13" if python else stack.get("runtime") or NODE_RUNTIME,
+                                domains=PYPI_DOMAINS if python else NPM_DOMAINS)
         try:
-            result = await self.run(box, ["sh", "-c", INSTALL_SCRIPT, "install", *stack.get("install", [])],
-                                    cwd=box.home, timeout_s=600, env={"VENV": f"{box.home}/.venv"})
+            if python:
+                result = await self.run(box, ["sh", "-c", INSTALL_SCRIPT, "install", *stack.get("install", [])],
+                                        cwd=box.home, timeout_s=600, env={"VENV": f"{box.home}/.venv"})
+            else:
+                await self.write_files(box, files or {}, cwd=box.home)
+                result = await self.run(box, ["sh", "-c", NPM_INSTALL], cwd=box.home, timeout_s=600)
             if not result.ok:
                 raise SandboxError(f"Building the task environment failed: {(result.stderr or result.stdout)[-500:]}")
             resp = await self._request("POST", f"/v3/sandboxes/sessions/{box.session_id}/snapshot",
@@ -278,21 +350,19 @@ class VercelSandboxRunner:
             self.base_store.put(key, {"snapshot_id": snapshot_id, "stack": stack, "created_at": time.time()})
         return snapshot_id
 
-    @staticmethod
-    def _base_key(stack: dict[str, Any]) -> str:
-        return "py-" + hashlib.sha256(json.dumps(stack, sort_keys=True).encode()).hexdigest()[:16]
-
-    def forget_base(self, stack: dict[str, Any]) -> None:
+    def forget_base(self, stack: dict[str, Any], files: dict[str, str] | None = None) -> None:
         """The cached base snapshot is gone (deleted or expired): the next ensure_base() rebuilds it."""
         if self.base_store is not None:
-            self.base_store.delete(self._base_key(stack))
+            self.base_store.delete(base_key(stack, files))
 
     async def create(self, name: str, *, snapshot_id: str | None = None, network: bool = False,
-                     timeout_s: int = INTERVIEW_MAX_S, persistent: bool = True, runtime: str | None = None) -> Box:
+                     timeout_s: int = INTERVIEW_MAX_S, persistent: bool = True, runtime: str | None = None,
+                     domains: list[str] | None = None) -> Box:
         body: dict[str, Any] = {
             "name": clean_path(name), "resources": {"vcpus": 1, "memory": 2048},
             "timeout": int(min(timeout_s, INTERVIEW_MAX_S) * 1000),
-            "networkPolicy": ({"mode": "custom", "allowedDomains": PYPI_DOMAINS} if network else {"mode": "deny-all"}),
+            "networkPolicy": ({"mode": "custom", "allowedDomains": domains or PYPI_DOMAINS} if network
+                              else {"mode": "deny-all"}),
             "persistent": persistent, "tags": {"app": "talentops"},
         }
         if persistent:
@@ -320,13 +390,13 @@ class VercelSandboxRunner:
         data = (await self._request("GET", f"/v2/sandboxes/{box.name}", timeout=180,
                                     params=self._params(projectId=self.project_id or None, resume="true"))).json()
         fresh = self._box(box.name, data)
-        box.session_id, box.home, box.root, box.python = fresh.session_id, fresh.home, fresh.root, fresh.python
+        box.session_id, box.home, box.root = fresh.session_id, fresh.home, fresh.root   # the interpreter stays
         return box
 
-    async def write_files(self, box: Box, files: dict[str, str]) -> None:
+    async def write_files(self, box: Box, files: dict[str, str], cwd: str | None = None) -> None:
         if files:
             await self._session(box, "POST", "/fs/write", params=self._params(), content=_tarball(files),
-                                headers={"Content-Type": "application/gzip", "x-cwd": box.root}, timeout=120)
+                                headers={"Content-Type": "application/gzip", "x-cwd": cwd or box.root}, timeout=120)
 
     async def read_file(self, box: Box, path: str) -> str | None:
         try:

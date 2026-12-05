@@ -88,6 +88,14 @@ function Strength({ s, c }) {
 }
 
 function Lint({ lint, c }) {
+  if (lint?.unsupported) {                       // a language with no linter yet, such as JavaScript
+    return (
+      <p className={`flex items-start gap-1.5 text-[12.5px] ${c.body}`}>
+        <ScanText size={13} className={`mt-px shrink-0 ${c.mark}`} aria-hidden />
+        <span>Lint: not measured. {lint.reason}</span>
+      </p>
+    );
+  }
   if (!lint?.checked || !lint.files) return null;
   return (
     <div className={`text-[12.5px] ${c.body}`}>

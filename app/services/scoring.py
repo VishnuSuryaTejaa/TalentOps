@@ -387,7 +387,8 @@ def strength_facts(strength: dict[str, Any]) -> list[str]:
 def measure_building(g: dict[str, Any]) -> dict[str, Any]:
     """Building, from the Build stage's feature on the final code.
       4  the feature is accepted (every acceptance check passes), they wrote a plan, and the linter
-         finds nothing new in their changes
+         finds nothing new in their changes (a language with no linter yet, such as JavaScript: the
+         feature and the plan alone)
       3  the feature is accepted
       2  part of it works: some of the checks it needs pass
       1  not built
@@ -400,7 +401,8 @@ def measure_building(g: dict[str, Any]) -> dict[str, Any]:
     if not f:
         return {"rating": 1.0, "facts": ["They didn't get to the feature."]}
     accepted = f.get("state") == "accepted" if ran else bool(f.get("submitted"))
-    clean = bool(lint.get("checked")) and not int(lint.get("count") or 0)
+    unsupported = bool(lint.get("unsupported"))           # no linter for the task's language yet
+    clean = unsupported or (bool(lint.get("checked")) and not int(lint.get("count") or 0))
     base = 4 if accepted and f.get("plan") and clean and ran else 3 if accepted else 2 if ran and f.get("state") == "partly" else 1
     facts = []
     if not ran:
@@ -422,6 +424,8 @@ def measure_building(g: dict[str, Any]) -> dict[str, Any]:
         facts.append("The linter finds nothing new in their changes." if not n else
                      f"The linter finds {_n(n, 'new warning')} in their changes: "
                      + "; ".join(f"{w['path']}: {w['message']}" for w in (lint.get("new") or [])[:3]) + ".")
+    elif unsupported:
+        facts.append("There's no linter for this task's language yet, so a 4 rests on the feature and the plan.")
     else:
         facts.append("The linter couldn't run, so a 4 can't be confirmed.")
     broke = 0 if "fix" in (g.get("work_stages") or ["fix"]) else int(g.get("regression_count") or 0)

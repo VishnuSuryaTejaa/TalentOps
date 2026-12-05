@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useMemo, useState } from 'react';
 import { BookOpen, FileCode2, FileText, Loader2, Eye } from 'lucide-react';
+import { firstFile, isCodeFile } from './files';
 
 /* The Read stage (docs/INTERVIEW_V2_PLAN.md §4): the task's code, read-only, beside the interviewer's
    question and the candidate's answer controls (`children`). There's no AI and nothing to change: the
@@ -7,10 +8,6 @@ import { BookOpen, FileCode2, FileText, Loader2, Eye } from 'lucide-react';
    coding workspace's own, so the files the candidate edits later start from the workspace's copy. */
 
 const CodeEditor = lazy(() => import('./CodeEditor'));
-
-function firstFile(paths) {
-  return paths.find(p => p === 'README.md') || paths.find(p => p.endsWith('api.py')) || paths.find(p => p.endsWith('.py')) || paths[0] || null;
-}
 
 export default function ReadCodeView({ read, children }) {
   const files = useMemo(() => read?.files || {}, [read]);
@@ -40,7 +37,7 @@ export default function ReadCodeView({ read, children }) {
             <div key={dir || '.'} className="mb-1">
               {dir && <p className="px-2 py-1 font-mono text-[10.5px] text-cream/40">{dir}/</p>}
               {list.map(p => {
-                const Icon = p.endsWith('.py') ? FileCode2 : FileText;
+                const Icon = isCodeFile(p) ? FileCode2 : FileText;
                 return (
                   <button key={p} type="button" onClick={() => setPicked(p)} title={p} aria-current={active === p ? 'true' : undefined}
                     className={`w-full flex items-center gap-1.5 rounded-[6px] ${dir ? 'pl-5' : 'pl-2'} pr-1 h-7 text-left text-[12.5px] ${active === p ? 'bg-white/[0.08] text-cream' : 'text-cream/65 hover:bg-white/[0.04] hover:text-cream'}`}>

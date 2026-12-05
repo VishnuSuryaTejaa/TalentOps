@@ -131,6 +131,8 @@ export function ScheduleModal({ open, onClose, onScheduled, candidateId: presetC
   const set = (k) => (e) => setForm(f => ({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
   const selected = candidates.find(c => c.id === form.candidateId);
   const format = formats.find(f => f.id === (form.template || 'qa'));
+  const tasks = format?.tasks || [];             // coding tasks that fit the format, its own first
+  const taskId = tasks.some(t => t.id === form.taskId) ? form.taskId : tasks[0]?.id || null;
   const timezones = useMemo(() => Array.from(new Set([BROWSER_TZ, 'UTC', 'Asia/Kolkata', 'America/New_York', 'America/Los_Angeles', 'Europe/London', 'Europe/Berlin', 'Asia/Singapore', 'Australia/Sydney'])), []);
 
   const submit = async (e) => {
@@ -147,6 +149,7 @@ export function ScheduleModal({ open, onClose, onScheduled, candidateId: presetC
         timezone: form.tz, role_title: form.roleTitle.trim(), job_description: (form.jd || '').trim(),
         run_id: runId || null, send_invite: form.sendInvite, application_id: applicationId || null,
         template: form.template || 'qa', ai_policy: format?.assistant ? (form.aiPolicy || 'pair') : null,
+        task_id: taskId,
         accommodations: adjustmentsBody(form.adjust || {}),
       } });
       setResult(d);
@@ -240,6 +243,17 @@ export function ScheduleModal({ open, onClose, onScheduled, candidateId: presetC
               <p className="text-xs text-slate-500 mt-1.5">
                 {format.stages.map(st => `${st.label} ${st.minutes} min${st.scored ? '' : ' (not scored)'}`).join(' → ')}. {format.summary}
               </p>
+            )}
+          </div>
+        )}
+        {tasks.length > 1 && (
+          <div className="sm:col-span-2">
+            <label htmlFor="s-task" className="label">Coding task</label>
+            <select id="s-task" className="input" value={taskId || ''} onChange={set('taskId')}>
+              {tasks.map(t => <option key={t.id} value={t.id}>{t.title} ({t.stack})</option>)}
+            </select>
+            {tasks.find(t => t.id === taskId)?.summary && (
+              <p className="text-xs text-slate-500 mt-1.5">{tasks.find(t => t.id === taskId).summary} Every task here is validated for this format.</p>
             )}
           </div>
         )}

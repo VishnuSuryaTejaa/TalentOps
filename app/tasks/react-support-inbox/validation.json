@@ -1,0 +1,143 @@
+{
+  "task": "react-support-inbox",
+  "version": 1,
+  "fingerprint": "3593fdafccb55393430e6fb17a79a2826b5699a3d1ed47f57ac2bee3ee496ffb",
+  "clean_ok": true,
+  "tests": {
+    "visible": 7,
+    "hidden": 7,
+    "acceptance": 6
+  },
+  "bugs": [
+    {
+      "id": "search-case",
+      "source": "manual",
+      "ok": true,
+      "issues": [],
+      "hidden_failing": [
+        "search matches whatever the case of the letters typed"
+      ],
+      "visible_failing": [
+        "search finds tickets by subject or customer"
+      ],
+      "difficulty": 1,
+      "estimate": 1
+    },
+    {
+      "id": "index-keys",
+      "source": "manual",
+      "ok": true,
+      "issues": [],
+      "hidden_failing": [
+        "an open message stays with its ticket when another ticket is resolved"
+      ],
+      "visible_failing": [],
+      "difficulty": 2,
+      "estimate": 2
+    },
+    {
+      "id": "stale-status",
+      "source": "manual",
+      "ok": true,
+      "issues": [],
+      "hidden_failing": [
+        "resolving two tickets in a row keeps both resolved"
+      ],
+      "visible_failing": [],
+      "difficulty": 3,
+      "estimate": 2
+    }
+  ],
+  "ladder": [
+    "search-case",
+    "index-keys",
+    "stale-status"
+  ],
+  "combined_ok": true,
+  "ladders": [
+    {
+      "bugs": [
+        "search-case",
+        "index-keys",
+        "stale-status"
+      ],
+      "levels": [
+        1,
+        2,
+        3
+      ],
+      "ok": true,
+      "issues": []
+    }
+  ],
+  "features": [
+    {
+      "id": "bulk-resolve",
+      "acceptance_tests": [
+        "each ticket in the list has a checkbox to select it",
+        "nothing stays selected after resolving",
+        "resolve selected resolves every selected ticket",
+        "select all shown selects only the tickets the list shows",
+        "the button counts the selected tickets and is disabled when none are",
+        "unchecking select all clears the selection"
+      ],
+      "ok": true,
+      "issues": [],
+      "failing_without": [
+        "each ticket in the list has a checkbox to select it",
+        "nothing stays selected after resolving",
+        "resolve selected resolves every selected ticket",
+        "select all shown selects only the tickets the list shows",
+        "the button counts the selected tickets and is disabled when none are",
+        "unchecking select all clears the selection"
+      ],
+      "passing_without": [],
+      "mutants": [
+        {
+          "id": "selection-kept",
+          "ok": true,
+          "issues": [],
+          "breaks": [
+            "nothing stays selected after resolving"
+          ]
+        },
+        {
+          "id": "always-enabled",
+          "ok": true,
+          "issues": [],
+          "breaks": [
+            "nothing stays selected after resolving",
+            "the button counts the selected tickets and is disabled when none are"
+          ]
+        },
+        {
+          "id": "select-all-ignores-search",
+          "ok": true,
+          "issues": [],
+          "breaks": [
+            "select all shown selects only the tickets the list shows",
+            "unchecking select all clears the selection"
+          ]
+        },
+        {
+          "id": "resolves-one",
+          "ok": true,
+          "issues": [],
+          "breaks": [
+            "resolve selected resolves every selected ticket"
+          ]
+        },
+        {
+          "id": "rows-not-ticked",
+          "ok": true,
+          "issues": [],
+          "breaks": [
+            "select all shown selects only the tickets the list shows"
+          ]
+        }
+      ]
+    }
+  ],
+  "problems": [],
+  "ok": true
+}

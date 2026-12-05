@@ -1,0 +1,8 @@
+{
+  "name": "talentops-base-node-express-bookings",
+  "private": true,
+  "description": "The packages the Room bookings task's sandbox installs beside the project.",
+  "dependencies": {
+    "express": "5.3.0"
+  }
+}

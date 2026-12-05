@@ -75,7 +75,9 @@ MISMATCH = ("doesn't match the file", "matches more than one place")
 _FENCE = re.compile(r"```[^\n`]*\n(.*?)```", re.S)
 _INLINE = re.compile(r"`([^`\n]+)`")
 _REF = re.compile(r"^A(\d{1,4})$")
-_ASSERTS = re.compile(r"^\s*(assert\b|def test|async def test|with pytest\.raises|pytest\.fail)")
+# A line that checks behaviour or defines a test: Python (pytest) and JavaScript (node:test, Vitest).
+_ASSERTS = re.compile(r"^\s*(assert\b|def test|async def test|with pytest\.raises|pytest\.fail"
+                      r"|(?:await\s+)?expect\s*\(|(?:test|it)(?:\.\w+)?\s*\()")
 
 
 class AssistantError(Exception):

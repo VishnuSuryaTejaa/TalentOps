@@ -363,7 +363,7 @@ def trial(task_id: str, candidates: list[dict[str, Any]], *, runner=None, worker
     Returns {id: {started, timed_out, hidden, visible, messages, feature_issues}}."""
     from app.workspace import tasks, validation
     m = tasks.manifest(task_id)
-    run = {**m["run"], "timeout_s": min(int(m["run"].get("timeout_s", 60)), timeout_s)}
+    run = validation.run_spec(task_id, timeout_s=min(int(m["run"].get("timeout_s", 60)), timeout_s))
     repo = tasks.repo_files(task_id)
     suite = {**tasks.visible_tests(task_id), **tasks.hidden_tests(task_id)}
     acceptance = tasks.acceptance_tests(task_id)
@@ -1031,6 +1031,10 @@ async def run(task_id: str, *, propose_n: int = 0, limit: int = 16, write: bool 
     import datetime as dt
     from app.config import settings
     from app.workspace import tasks, validation
+    if tasks.language(task_id) != "python":
+        # The mutation operators and the screen for proposed bugs read Python's syntax tree.
+        raise tasks.TaskError(f"Bug Forge only makes bugs for Python tasks so far; {task_id} is "
+                              f"{tasks.language(task_id)}. Write its bugs by hand in manifest.json.")
     known = {b["id"] for b in tasks.manifest(task_id)["bugs"]}
     candidates = mutants(tasks.repo_files(task_id))
     refused: list[dict[str, Any]] = []

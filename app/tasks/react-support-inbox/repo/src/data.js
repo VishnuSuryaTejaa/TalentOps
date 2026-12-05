@@ -1,0 +1,48 @@
+// The tickets the inbox starts with. In production they come from the support API.
+export const TICKETS = [
+  {
+    id: "T-101",
+    subject: "Refund request for order 4471",
+    customer: "Meera Iyer",
+    priority: "high",
+    status: "open",
+    created: "2026-03-02T09:12:00Z",
+    message: "I was charged twice for order 4471. Please refund one of the payments.",
+  },
+  {
+    id: "T-102",
+    subject: "Can't reset my password",
+    customer: "Daniel Okafor",
+    priority: "medium",
+    status: "open",
+    created: "2026-03-02T08:40:00Z",
+    message: "The reset link in the email says it has expired as soon as I open it.",
+  },
+  {
+    id: "T-103",
+    subject: "Invoice shows the wrong GST number",
+    customer: "Priya Nair",
+    priority: "low",
+    status: "open",
+    created: "2026-03-01T16:05:00Z",
+    message: "Our GST number on invoice INV-2209 is missing a digit.",
+  },
+  {
+    id: "T-104",
+    subject: "Delivery stuck at the warehouse",
+    customer: "Arjun Mehta",
+    priority: "high",
+    status: "open",
+    created: "2026-03-01T11:30:00Z",
+    message: "Tracking for my parcel hasn't moved for four days.",
+  },
+  {
+    id: "T-105",
+    subject: "Thanks for the quick help!",
+    customer: "Sara Khan",
+    priority: "low",
+    status: "resolved",
+    created: "2026-02-28T14:20:00Z",
+    message: "Just wanted to say the refund came through. Thank you!",
+  },
+];

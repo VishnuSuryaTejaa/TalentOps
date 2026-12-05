@@ -1,0 +1,148 @@
+{
+  "task": "node-express-bookings",
+  "version": 1,
+  "fingerprint": "c6714cffb40fa3ee6ca7e251824b07b3cd263aa459885094066ccfcbb4693e87",
+  "clean_ok": true,
+  "tests": {
+    "visible": 10,
+    "hidden": 13,
+    "acceptance": 8
+  },
+  "bugs": [
+    {
+      "id": "back-to-back-clash",
+      "source": "manual",
+      "ok": true,
+      "issues": [],
+      "hidden_failing": [
+        "a meeting can end when the next one starts",
+        "a meeting can start when the previous one ends"
+      ],
+      "visible_failing": [
+        "back-to-back meetings in one room are fine"
+      ],
+      "difficulty": 1,
+      "estimate": 1
+    },
+    {
+      "id": "capacity-not-awaited",
+      "source": "manual",
+      "ok": true,
+      "issues": [],
+      "hidden_failing": [
+        "a meeting larger than the room is refused"
+      ],
+      "visible_failing": [],
+      "difficulty": 2,
+      "estimate": 2
+    },
+    {
+      "id": "schedule-drops-owner",
+      "source": "manual",
+      "ok": true,
+      "issues": [],
+      "hidden_failing": [
+        "the owner can still cancel after the schedule was viewed"
+      ],
+      "visible_failing": [],
+      "difficulty": 3,
+      "estimate": 2
+    }
+  ],
+  "ladder": [
+    "back-to-back-clash",
+    "capacity-not-awaited",
+    "schedule-drops-owner"
+  ],
+  "combined_ok": true,
+  "ladders": [
+    {
+      "bugs": [
+        "back-to-back-clash",
+        "capacity-not-awaited",
+        "schedule-drops-owner"
+      ],
+      "levels": [
+        1,
+        2,
+        3
+      ],
+      "ok": true,
+      "issues": []
+    }
+  ],
+  "features": [
+    {
+      "id": "reschedule",
+      "acceptance_tests": [
+        "a booking can move to a time that overlaps its old one",
+        "a booking cannot move onto another booking",
+        "a moved booking still follows the booking rules",
+        "moving a booking needs to say who is asking",
+        "moving an unknown booking is not found",
+        "only the person who made a booking can move it",
+        "the old time is free once a booking moves",
+        "the owner can move a booking to a free time"
+      ],
+      "ok": true,
+      "issues": [],
+      "failing_without": [
+        "a booking can move to a time that overlaps its old one",
+        "a booking cannot move onto another booking",
+        "a moved booking still follows the booking rules",
+        "moving a booking needs to say who is asking",
+        "only the person who made a booking can move it",
+        "the old time is free once a booking moves",
+        "the owner can move a booking to a free time"
+      ],
+      "passing_without": [
+        "moving an unknown booking is not found"
+      ],
+      "mutants": [
+        {
+          "id": "clashes-with-itself",
+          "ok": true,
+          "issues": [],
+          "breaks": [
+            "a booking can move to a time that overlaps its old one"
+          ]
+        },
+        {
+          "id": "anyone-can-move",
+          "ok": true,
+          "issues": [],
+          "breaks": [
+            "only the person who made a booking can move it"
+          ]
+        },
+        {
+          "id": "rules-skipped",
+          "ok": true,
+          "issues": [],
+          "breaks": [
+            "a moved booking still follows the booking rules"
+          ]
+        },
+        {
+          "id": "old-time-kept",
+          "ok": true,
+          "issues": [],
+          "breaks": [
+            "the old time is free once a booking moves",
+            "the owner can move a booking to a free time"
+          ]
+        },
+        {
+          "id": "unknown-crashes",
+          "ok": true,
+          "issues": [],
+          "breaks": [
+            "moving an unknown booking is not found"
+          ]
+        }
+      ]
+    }
+  ],
+  "problems": [],
+  "ok": true
+}

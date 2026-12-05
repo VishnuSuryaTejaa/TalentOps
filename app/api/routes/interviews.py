@@ -31,6 +31,7 @@ class ScheduleRequest(BaseModel):
     application_id: str | None = None  # job application this interview belongs to
     template: str = "qa"               # interview format (stages); see GET /api/interviews/formats
     ai_policy: str | None = None       # the AI assistant in its coding stages: "pair", "explain" or "off"
+    task_id: str | None = Field(None, max_length=80)   # the coding task (a format's "tasks"); its own when not given
     accommodations: AccommodationsIn | None = None
 
 
@@ -65,7 +66,7 @@ async def schedule(req: ScheduleRequest, user: dict[str, Any] = Depends(require_
             candidate_id=req.candidate_id, slot_iso=req.slot_iso, duration_minutes=req.duration_minutes,
             timezone_str=req.timezone, role_title=req.role_title, job_description=req.job_description,
             run_id=req.run_id, send_invite=req.send_invite, application_id=req.application_id,
-            template=req.template, ai_policy=req.ai_policy,
+            template=req.template, ai_policy=req.ai_policy, task_id=req.task_id or None,
             accommodations=req.accommodations.model_dump() if req.accommodations else None, scheduled_by=user,
         )
     except Exception as exc:
@@ -78,10 +79,14 @@ async def schedule(req: ScheduleRequest, user: dict[str, Any] = Depends(require_
 
 @router.get("/formats", dependencies=[Depends(require_roles("recruiter", "hiring_manager"))])
 async def formats(duration: int = 30):
-    """Interview formats (stage templates): their stages and minutes at this length, and whether they can run yet."""
+    """Interview formats (stage templates): their stages and minutes at this length, whether they can run
+    yet, and for a format with code the coding tasks that fit it ("tasks", its own first)."""
     from app.rooms import stages
+    from app.services.interview_scheduler import task_choices
     from app.workspace.runner import runner_kind
     formats = stages.catalog(max(5, min(int(duration), 180)))
+    for f in formats:
+        f["tasks"] = task_choices(f["id"])
     if runner_kind() == "none":                   # coding formats need a sandbox runner on this server
         for f in formats:
             if stages.work_items(f["id"]):

@@ -1,0 +1,395 @@
+{
+  "id": "react-support-inbox",
+  "version": 1,
+  "title": "Support inbox",
+  "summary": "A small React app where support agents filter, search and resolve customer tickets.",
+  "stack": {
+    "language": "javascript",
+    "framework": "react",
+    "runtime": "node24",
+    "node": "24",
+    "install": [
+      "react@19.3.1",
+      "react-dom@19.3.1",
+      "vite@8.4.1",
+      "vitest@5.1.2",
+      "jsdom@31.0.1",
+      "@testing-library/react@16.3.3",
+      "@testing-library/dom@10.4.2",
+      "@testing-library/user-event@14.6.14"
+    ],
+    "lockfile": "base/package-lock.json"
+  },
+  "levels": [
+    "junior",
+    "mid",
+    "senior"
+  ],
+  "run": {
+    "test": [
+      "node",
+      "{modules}/vitest/vitest.mjs",
+      "run",
+      "--reporter=default",
+      "--reporter=junit",
+      "--outputFile.junit={report}",
+      "{tests}"
+    ],
+    "test_glob": "{dir}/",
+    "start_check": [
+      "node",
+      "{modules}/vite/bin/vite.js",
+      "build",
+      "--logLevel",
+      "error",
+      "--outDir",
+      ".talentops/build",
+      "--emptyOutDir"
+    ],
+    "timeout_s": 90
+  },
+  "stages": {
+    "read": {
+      "questions": [
+        "R1",
+        "R2",
+        "R3"
+      ]
+    },
+    "fix": {
+      "bugs": [
+        "search-case",
+        "index-keys",
+        "stale-status"
+      ],
+      "ai_policy": "pair"
+    },
+    "build": {
+      "features": [
+        "bulk-resolve"
+      ],
+      "ai_policy": "pair"
+    }
+  },
+  "competencies": [
+    {
+      "id": "debugging",
+      "name": "Debugging",
+      "weight": 0.28,
+      "must_have": true,
+      "description": "Reproduces the problem, finds the root cause and fixes it without breaking anything else.",
+      "anchors": {
+        "1": "Changes code or tests at random; the bug isn't fixed or something else breaks.",
+        "2": "Fixes the symptom, or only after heavy hints; the root cause stays unclear.",
+        "3": "Reproduces the bug, finds the root cause and fixes it cleanly.",
+        "4": "Fixes the root cause quickly, explains why it happened and guards against it coming back."
+      }
+    },
+    {
+      "id": "testing",
+      "name": "Testing",
+      "weight": 0.2,
+      "must_have": false,
+      "description": "Uses and writes tests to reproduce a problem, prove a fix and check new behaviour.",
+      "anchors": {
+        "1": "Never runs or writes tests.",
+        "2": "Runs the existing tests only, or writes tests that check little.",
+        "3": "Writes a test that reproduces the bug before or with the fix, or that checks the new feature.",
+        "4": "Writes focused tests, edge cases included, that would catch most of the bugs planted in the code."
+      }
+    },
+    {
+      "id": "code_reading",
+      "name": "Code reading",
+      "weight": 0.16,
+      "must_have": false,
+      "description": "Finds their way around unfamiliar code and follows data through it.",
+      "anchors": {
+        "1": "Can't locate the relevant code.",
+        "2": "Finds it with help or by search alone.",
+        "3": "Follows a user's action from the component to the state change and back to the screen on their own.",
+        "4": "Builds an accurate model of the app's state and rendering, and spots related risks."
+      }
+    },
+    {
+      "id": "ai_judgment",
+      "name": "Judgment with AI",
+      "weight": 0.16,
+      "must_have": false,
+      "description": "Uses the assistant to go faster while checking what it suggests.",
+      "anchors": {
+        "1": "Applies suggestions without reading them, including wrong ones.",
+        "2": "Reviews some suggestions but misses wrong ones.",
+        "3": "Checks suggestions against the code and tests before applying them.",
+        "4": "Steers the assistant precisely and catches its mistakes."
+      }
+    },
+    {
+      "id": "building",
+      "name": "Building a feature",
+      "weight": 0.2,
+      "must_have": false,
+      "description": "Plans a small feature, builds it to the ticket's rules and keeps the code clean.",
+      "anchors": {
+        "1": "The feature doesn't work, or there's no real attempt.",
+        "2": "Part of it works; some of the ticket's rules are missing or wrong.",
+        "3": "Builds the feature to the ticket's rules without breaking anything else.",
+        "4": "Plans it first, builds every rule cleanly and keeps the components easy to follow."
+      }
+    }
+  ],
+  "bugs": [
+    {
+      "id": "search-case",
+      "title": "Search ignores capitals in the text typed",
+      "difficulty": 1,
+      "category": "wrong_condition",
+      "ticket": {
+        "title": "Search can't find a customer when I type their name with a capital",
+        "body": "Daniel Okafor has an open ticket about his password, but when I type \"Daniel\" in the search box the list says \"No tickets here.\" Typing \"daniel\" finds it. We copy names straight from emails, capitals and all, so it looks as if the ticket doesn't exist."
+      },
+      "edits": [
+        {
+          "file": "src/filters.js",
+          "find": "const text = query.trim().toLowerCase();",
+          "replace": "const text = query.trim();"
+        }
+      ],
+      "hidden_tests": [
+        "search matches whatever the case of the letters typed"
+      ],
+      "visible_fails": true,
+      "root_cause": "matches() in src/filters.js lowercases the subject and the customer's name but not the text typed (const text = query.trim()), so a search with any capital letter in it matches nothing.",
+      "probes": [
+        "How did you check that the search now ignores case in both directions?",
+        "What else would you try in the search box: spaces around the text, accents, an empty search?"
+      ]
+    },
+    {
+      "id": "index-keys",
+      "title": "Rows keyed by their position",
+      "difficulty": 2,
+      "category": "wrong_identity",
+      "ticket": {
+        "title": "The wrong ticket's message opens after I resolve another one",
+        "body": "I opened Daniel Okafor's ticket about his password to read his message, then resolved the delivery ticket above it. Now Daniel's ticket is closed and Priya Nair's invoice ticket below it is open, showing her message instead. It happens whenever I resolve a ticket that sits above one I have open."
+      },
+      "edits": [
+        {
+          "file": "src/components/TicketList.jsx",
+          "find": "{tickets.map((ticket) => (\n        <TicketRow key={ticket.id}",
+          "replace": "{tickets.map((ticket, index) => (\n        <TicketRow key={index}"
+        }
+      ],
+      "hidden_tests": [
+        "an open message stays with its ticket when another ticket is resolved"
+      ],
+      "visible_fails": false,
+      "root_cause": "TicketList in src/components/TicketList.jsx keys each TicketRow by its position in the list (key={index}). When a ticket leaves the list, React matches the rows by key, so each row's own state (whether its message is open) stays at its position and passes to the next ticket. The key should be the ticket's id.",
+      "probes": [
+        "Why did an open message move to another ticket when nothing in the code changes it?",
+        "When is a list's index a safe key in React, and when isn't it?",
+        "What other state kept inside a row would have moved the same way?"
+      ]
+    },
+    {
+      "id": "stale-status",
+      "title": "Status change built from the first render's tickets",
+      "difficulty": 3,
+      "category": "stale_closure",
+      "ticket": {
+        "title": "A ticket I resolved comes back when I resolve another",
+        "body": "I resolved the refund ticket for order 4471 and it moved to Resolved as expected. Then I resolved the delivery ticket, and the refund ticket was back in Open, with the counts on the tabs back too. Only the last ticket I change keeps its new status."
+      },
+      "edits": [
+        {
+          "file": "src/App.jsx",
+          "find": "setTickets((current) => current.map((t) => (t.id === id ? { ...t, status } : t)));",
+          "replace": "setTickets(tickets.map((t) => (t.id === id ? { ...t, status } : t)));"
+        }
+      ],
+      "hidden_tests": [
+        "resolving two tickets in a row keeps both resolved"
+      ],
+      "visible_fails": false,
+      "root_cause": "setStatus in src/App.jsx is made once (useCallback with an empty dependency list) but builds the new list from tickets, which it captured on the first render: setTickets(tickets.map(...)). Every change starts again from the opening tickets, so it undoes the changes before it. It should use the updater form, setTickets((current) => current.map(...)).",
+      "probes": [
+        "Why did the earlier change come undone, rather than the second click doing nothing?",
+        "What does the empty dependency list of useCallback do here, and what are the ways to fix it? Which keeps the memoised rows from re-rendering?",
+        "Which lint rule would have flagged this, and why might someone have turned it off?"
+      ]
+    }
+  ],
+  "read": {
+    "questions": [
+      {
+        "id": "R1",
+        "text": "Walk me through what happens when an agent clicks Resolve on a ticket, from the click to the list on the screen changing.",
+        "files": [
+          "src/components/TicketRow.jsx",
+          "src/components/TicketList.jsx",
+          "src/App.jsx",
+          "src/filters.js",
+          "src/components/Tabs.jsx"
+        ],
+        "looks_for": [
+          "TicketRow's button calls onSetStatus(ticket.id, \"resolved\") (\"open\" for Reopen); onSetStatus is App's setStatus, passed down through TicketList.",
+          "setStatus calls setTickets with an updater that maps the current tickets to a new array, with a copy of the changed ticket carrying the new status; nothing is changed in place.",
+          "React renders App again; counts and shown are recomputed by their useMemo because tickets changed, so the tab counts go up and down and the ticket leaves the Open tab's list.",
+          "TicketRow is memoised and setStatus keeps one identity (useCallback with no dependencies), so only the rows whose ticket object changed render again.",
+          "Rows are matched by their key, the ticket's id, so the rows that stay keep their own state, such as an open message."
+        ]
+      },
+      {
+        "id": "R2",
+        "text": "How does the app decide which tickets the list shows, and in what order? What would you change if there were 50,000 tickets?",
+        "files": [
+          "src/filters.js",
+          "src/App.jsx",
+          "src/components/SearchBox.jsx"
+        ],
+        "looks_for": [
+          "visibleTickets in src/filters.js keeps the tickets of the tab's status (every ticket for All) that match the search, then sorts them by priority (high, medium, low, via PRIORITY_ORDER), the newest first among equals.",
+          "matches() trims and lowercases the text typed and checks whether the subject or the customer's name contains it; an empty search matches everything.",
+          "App memoises the result with useMemo on tickets, tab and query; filter makes a new array, so the sort doesn't reorder the state itself.",
+          "Comparing the created times as strings works only because they are ISO 8601 times in one format and time zone (UTC with Z).",
+          "For 50,000 tickets: filter, sort and page on the server, wait for a pause in typing before searching (debounce), and render only the rows on screen (a virtualised list)."
+        ]
+      },
+      {
+        "id": "R3",
+        "text": "In production the tickets come from the support API instead of src/data.js. How would you change the app to load them and save a status change, and what can go wrong?",
+        "files": [
+          "src/App.jsx",
+          "src/main.jsx",
+          "src/data.js"
+        ],
+        "looks_for": [
+          "Load them in an effect (or with a data library such as TanStack Query, or a router's loader), with loading and error states shown to the agent.",
+          "Ignore a response that arrives after the component has gone or after a newer request (an AbortController or an ignore flag); StrictMode runs effects twice in development.",
+          "A status change calls the API, either waiting for it or updating the screen at once and rolling back when the call fails; the server's copy is the truth.",
+          "Other agents change tickets too: refresh them (polling, a websocket, refetching on focus) and decide what happens when two agents change one ticket.",
+          "Keep the tickets in the shape the filters expect, or map the API's shape at the edge, so filters.js doesn't change."
+        ]
+      }
+    ]
+  },
+  "features": [
+    {
+      "id": "bulk-resolve",
+      "title": "Resolve several tickets at once",
+      "difficulty": 2,
+      "ticket": {
+        "title": "Let agents resolve a batch of tickets in one go",
+        "body": "After an outage agents close dozens of tickets one by one. Add a way to resolve several at once:\n- Each ticket in the list has a checkbox labelled \"Select\" and the ticket's subject (for example \"Select Can't reset my password\").\n- A \"Resolve selected (n)\" button shows how many tickets are selected. It is disabled when none are.\n- Clicking it resolves every selected ticket; after that nothing is selected.\n- A \"Select all shown\" checkbox above the list selects every ticket the list shows, so the tab and the search apply. Unchecking it clears the selection."
+      },
+      "acceptance_tests": [
+        "each ticket in the list has a checkbox to select it",
+        "the button counts the selected tickets and is disabled when none are",
+        "resolve selected resolves every selected ticket",
+        "nothing stays selected after resolving",
+        "select all shown selects only the tickets the list shows",
+        "unchecking select all clears the selection"
+      ],
+      "reference": [
+        {
+          "file": "src/App.jsx",
+          "find": "  const [query, setQuery] = useState(\"\");\n",
+          "replace": "  const [query, setQuery] = useState(\"\");\n  const [selected, setSelected] = useState(() => new Set());\n"
+        },
+        {
+          "file": "src/App.jsx",
+          "find": "  const shown = useMemo(() => visibleTickets(tickets, tab, query), [tickets, tab, query]);\n",
+          "replace": "  const shown = useMemo(() => visibleTickets(tickets, tab, query), [tickets, tab, query]);\n  const allShownSelected = shown.length > 0 && shown.every((t) => selected.has(t.id));\n\n  const toggleSelect = useCallback((id) => {\n    setSelected((current) => {\n      const next = new Set(current);\n      if (next.has(id)) next.delete(id);\n      else next.add(id);\n      return next;\n    });\n  }, []);\n\n  function toggleAllShown() {\n    setSelected(allShownSelected ? new Set() : new Set([...selected, ...shown.map((t) => t.id)]));\n  }\n\n  function resolveSelected() {\n    setTickets((current) => current.map((t) => (selected.has(t.id) ? { ...t, status: \"resolved\" } : t)));\n    setSelected(new Set());\n  }\n"
+        },
+        {
+          "file": "src/App.jsx",
+          "find": "      <TicketList tickets={shown} onSetStatus={setStatus} />\n",
+          "replace": "      <div className=\"bulk\">\n        <label>\n          <input type=\"checkbox\" checked={allShownSelected} onChange={toggleAllShown} />\n          Select all shown\n        </label>\n        <button disabled={selected.size === 0} onClick={resolveSelected}>\n          Resolve selected ({selected.size})\n        </button>\n      </div>\n      <TicketList tickets={shown} onSetStatus={setStatus} selected={selected} onToggleSelect={toggleSelect} />\n"
+        },
+        {
+          "file": "src/components/TicketList.jsx",
+          "find": "export function TicketList({ tickets, onSetStatus }) {",
+          "replace": "export function TicketList({ tickets, onSetStatus, selected, onToggleSelect }) {"
+        },
+        {
+          "file": "src/components/TicketList.jsx",
+          "find": "ticket={ticket} onSetStatus={onSetStatus} />",
+          "replace": "ticket={ticket}\n          onSetStatus={onSetStatus}\n          selected={selected.has(ticket.id)}\n          onToggleSelect={onToggleSelect}\n        />"
+        },
+        {
+          "file": "src/components/TicketRow.jsx",
+          "find": "export const TicketRow = memo(function TicketRow({ ticket, onSetStatus }) {",
+          "replace": "export const TicketRow = memo(function TicketRow({ ticket, onSetStatus, selected, onToggleSelect }) {"
+        },
+        {
+          "file": "src/components/TicketRow.jsx",
+          "find": "    <li className={`ticket ${ticket.priority}`}>\n",
+          "replace": "    <li className={`ticket ${ticket.priority}`}>\n      <input\n        type=\"checkbox\"\n        aria-label={`Select ${ticket.subject}`}\n        checked={selected}\n        onChange={() => onToggleSelect(ticket.id)}\n      />\n"
+        }
+      ],
+      "mutants": [
+        {
+          "id": "selection-kept",
+          "title": "The selection stays after resolving",
+          "edits": [
+            {
+              "file": "src/App.jsx",
+              "find": "    setSelected(new Set());\n",
+              "replace": ""
+            }
+          ]
+        },
+        {
+          "id": "always-enabled",
+          "title": "The button works with nothing selected",
+          "edits": [
+            {
+              "file": "src/App.jsx",
+              "find": "<button disabled={selected.size === 0} onClick={resolveSelected}>",
+              "replace": "<button onClick={resolveSelected}>"
+            }
+          ]
+        },
+        {
+          "id": "select-all-ignores-search",
+          "title": "Select all takes every ticket, not the ones shown",
+          "edits": [
+            {
+              "file": "src/App.jsx",
+              "find": "new Set([...selected, ...shown.map((t) => t.id)])",
+              "replace": "new Set([...selected, ...tickets.map((t) => t.id)])"
+            }
+          ]
+        },
+        {
+          "id": "resolves-one",
+          "title": "Only one selected ticket is resolved",
+          "edits": [
+            {
+              "file": "src/App.jsx",
+              "find": "    setTickets((current) => current.map((t) => (selected.has(t.id) ? { ...t, status: \"resolved\" } : t)));\n",
+              "replace": "    const [first] = selected;\n    setTickets((current) => current.map((t) => (t.id === first ? { ...t, status: \"resolved\" } : t)));\n"
+            }
+          ]
+        },
+        {
+          "id": "rows-not-ticked",
+          "title": "Rows don't show that select all chose them",
+          "edits": [
+            {
+              "file": "src/components/TicketRow.jsx",
+              "find": "        checked={selected}\n",
+              "replace": ""
+            }
+          ]
+        }
+      ],
+      "probes": [
+        "Where did you keep the selection, and why there rather than in each row?",
+        "What happens to a selected ticket when the agent switches tab or changes the search before resolving?",
+        "Which of the ticket's rules do your own tests check, and which would you add next?"
+      ]
+    }
+  ]
+}

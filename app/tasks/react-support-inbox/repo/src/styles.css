@@ -1,0 +1,11 @@
+body { font-family: system-ui, sans-serif; margin: 2rem; color: #1f2933; }
+.inbox { max-width: 48rem; }
+.tabs { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+.tabs [aria-selected="true"] { font-weight: 700; border-bottom: 2px solid #2563eb; }
+.search { display: flex; gap: 0.5rem; align-items: center; margin-bottom: 1rem; }
+.tickets { list-style: none; padding: 0; }
+.ticket { display: grid; grid-template-columns: 1fr auto auto auto; gap: 0.75rem; padding: 0.5rem 0; border-bottom: 1px solid #e5e7eb; }
+.ticket .message { grid-column: 1 / -1; margin: 0; color: #52606d; }
+.ticket.high .priority { color: #b91c1c; }
+.subject { text-align: left; background: none; border: none; font: inherit; cursor: pointer; }
+.empty { color: #7b8794; }

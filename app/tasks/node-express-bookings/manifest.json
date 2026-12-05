@@ -1,0 +1,358 @@
+{
+  "id": "node-express-bookings",
+  "version": 1,
+  "title": "Room bookings",
+  "summary": "A small Express service for booking meeting rooms: opening hours, room sizes, clashes and cancellations.",
+  "stack": {
+    "language": "javascript",
+    "framework": "express",
+    "runtime": "node24",
+    "node": "24",
+    "install": [
+      "express@5.3.0"
+    ],
+    "lockfile": "base/package-lock.json"
+  },
+  "levels": [
+    "junior",
+    "mid",
+    "senior"
+  ],
+  "run": {
+    "test": [
+      "node",
+      "--test",
+      "--test-isolation=none",
+      "--test-reporter=spec",
+      "--test-reporter-destination=stdout",
+      "--test-reporter=junit",
+      "--test-reporter-destination={report}",
+      "{tests}"
+    ],
+    "test_glob": "{dir}/**/*.test.js",
+    "start_check": [
+      "node",
+      "--input-type=module",
+      "-e",
+      "import { createApp } from './src/app.js'; const s = createApp().listen(0, '127.0.0.1', () => s.close());"
+    ],
+    "timeout_s": 60
+  },
+  "stages": {
+    "read": {
+      "questions": [
+        "R1",
+        "R2",
+        "R3"
+      ]
+    },
+    "fix": {
+      "bugs": [
+        "back-to-back-clash",
+        "capacity-not-awaited",
+        "schedule-drops-owner"
+      ],
+      "ai_policy": "pair"
+    },
+    "build": {
+      "features": [
+        "reschedule"
+      ],
+      "ai_policy": "pair"
+    }
+  },
+  "competencies": [
+    {
+      "id": "debugging",
+      "name": "Debugging",
+      "weight": 0.28,
+      "must_have": true,
+      "description": "Reproduces the problem, finds the root cause and fixes it without breaking anything else.",
+      "anchors": {
+        "1": "Changes code or tests at random; the bug isn't fixed or something else breaks.",
+        "2": "Fixes the symptom, or only after heavy hints; the root cause stays unclear.",
+        "3": "Reproduces the bug, finds the root cause and fixes it cleanly.",
+        "4": "Fixes the root cause quickly, explains why it happened and guards against it coming back."
+      }
+    },
+    {
+      "id": "testing",
+      "name": "Testing",
+      "weight": 0.2,
+      "must_have": false,
+      "description": "Uses and writes tests to reproduce a problem, prove a fix and check new behaviour.",
+      "anchors": {
+        "1": "Never runs or writes tests.",
+        "2": "Runs the existing tests only, or writes tests that check little.",
+        "3": "Writes a test that reproduces the bug before or with the fix, or that checks the new feature.",
+        "4": "Writes focused tests, edge cases included, that would catch most of the bugs planted in the code."
+      }
+    },
+    {
+      "id": "code_reading",
+      "name": "Code reading",
+      "weight": 0.16,
+      "must_have": false,
+      "description": "Finds their way around unfamiliar code and follows data through it.",
+      "anchors": {
+        "1": "Can't locate the relevant code.",
+        "2": "Finds it with help or by search alone.",
+        "3": "Follows the request path from the API to the cause on their own.",
+        "4": "Builds an accurate model of the service and spots related risks."
+      }
+    },
+    {
+      "id": "ai_judgment",
+      "name": "Judgment with AI",
+      "weight": 0.16,
+      "must_have": false,
+      "description": "Uses the assistant to go faster while checking what it suggests.",
+      "anchors": {
+        "1": "Applies suggestions without reading them, including wrong ones.",
+        "2": "Reviews some suggestions but misses wrong ones.",
+        "3": "Checks suggestions against the code and tests before applying them.",
+        "4": "Steers the assistant precisely and catches its mistakes."
+      }
+    },
+    {
+      "id": "building",
+      "name": "Building a feature",
+      "weight": 0.2,
+      "must_have": false,
+      "description": "Plans a small feature, builds it to the ticket's rules and keeps the code clean.",
+      "anchors": {
+        "1": "The feature doesn't work, or there's no real attempt.",
+        "2": "Part of it works; some of the ticket's rules are missing or wrong.",
+        "3": "Builds the feature to the ticket's rules without breaking anything else.",
+        "4": "Plans it first, builds every rule cleanly and keeps the code easy to follow."
+      }
+    }
+  ],
+  "bugs": [
+    {
+      "id": "back-to-back-clash",
+      "title": "Touching meetings count as a clash",
+      "difficulty": 1,
+      "category": "off_by_one",
+      "ticket": {
+        "title": "Can't book a room straight after another meeting",
+        "body": "Atlas is booked from 09:00 to 10:00 on Monday 2 March. When I try to book it from 10:00 to 11:00, I get 409 \"The room is already booked for part of that time.\" The first meeting is over by 10:00, so the room should be free then. Booking it from 10:15 works."
+      },
+      "edits": [
+        {
+          "file": "src/bookings.js",
+          "find": "return a.start < b.end && b.start < a.end;",
+          "replace": "return a.start <= b.end && b.start <= a.end;"
+        }
+      ],
+      "hidden_tests": [
+        "a meeting can start when the previous one ends",
+        "a meeting can end when the next one starts"
+      ],
+      "visible_fails": true,
+      "root_cause": "overlaps() in src/bookings.js compares with <= instead of <, so a meeting that starts exactly when another ends (or ends when the next one starts) counts as a clash and gets 409.",
+      "probes": [
+        "How did you confirm that back-to-back meetings should be allowed?",
+        "Which other comparisons in the booking rules would you test at their edges?"
+      ]
+    },
+    {
+      "id": "capacity-not-awaited",
+      "title": "Capacity check not awaited",
+      "difficulty": 2,
+      "category": "missing_await",
+      "ticket": {
+        "title": "A 10-person meeting was booked into a 4-seat room",
+        "body": "Someone booked Cosmos for a meeting with 10 attendees and it went through (201). Cosmos only seats 4, and the booking page says a meeting can't have more attendees than the room has seats. We'd expect a booking like that to be refused, but it isn't, whatever the number of attendees."
+      },
+      "edits": [
+        {
+          "file": "src/app.js",
+          "find": "const fitsRoom = await fits(rooms, roomId, attendees);",
+          "replace": "const fitsRoom = fits(rooms, roomId, attendees);"
+        }
+      ],
+      "hidden_tests": [
+        "a meeting larger than the room is refused"
+      ],
+      "visible_fails": false,
+      "root_cause": "The POST /bookings route in src/app.js calls the async fits() without await. The Promise it gets back is always truthy, so the capacity check never refuses a meeting, however many attendees it has.",
+      "probes": [
+        "Why did the capacity check let every meeting through instead of failing with an error?",
+        "How would you catch a missing await like this one before it ships: a lint rule, a type check, a test?"
+      ]
+    },
+    {
+      "id": "schedule-drops-owner",
+      "title": "Public view edits the stored booking",
+      "difficulty": 3,
+      "category": "shared_state",
+      "ticket": {
+        "title": "I can't cancel my own booking",
+        "body": "I booked Borealis from 14:00 to 15:00 on Monday 2 March, then opened the room's schedule for that day to check the time. When I tried to cancel the booking afterwards I got 403 \"Only the person who made a booking can cancel it.\" I'm the person who made it, and I sent my name in X-User as usual."
+      },
+      "edits": [
+        {
+          "file": "src/app.js",
+          "find": "const view = { ...booking };",
+          "replace": "const view = booking;"
+        }
+      ],
+      "hidden_tests": [
+        "the owner can still cancel after the schedule was viewed"
+      ],
+      "visible_fails": false,
+      "root_cause": "publicView() in src/app.js changes the stored booking instead of a copy (const view = booking). The store hands out its own records, so deleting view.user removes the owner from the booking itself: once anyone has viewed the schedule, the owner's cancel gets 403.",
+      "probes": [
+        "How did you work out that viewing the schedule was what broke cancelling?",
+        "Why does publicView need to copy the booking, and where else in the code could the same mistake happen?",
+        "What would you change in the store so a caller can't change its records by accident?"
+      ]
+    }
+  ],
+  "read": {
+    "questions": [
+      {
+        "id": "R1",
+        "text": "Walk me through what happens when someone calls POST /bookings, from the request coming in to the response going out.",
+        "files": [
+          "src/app.js",
+          "src/bookings.js",
+          "src/time.js",
+          "src/rooms.js"
+        ],
+        "looks_for": [
+          "express.json() parses the body and caller() reads the X-User header (401 without it); the room is looked up in the RoomDirectory, so an unknown room gets 404.",
+          "parseTime in src/time.js only accepts UTC times ending in Z (400 otherwise), and attendees must be a whole number of 1 or more.",
+          "checkTimes in src/bookings.js applies the rules: the end after the start, on the quarter hour, between 08:00 and 20:00 on one day, at most four hours, and not before now (the clock createApp was given).",
+          "fits() compares the attendees with the room's seats (409 when there are too many); then every booking of the room is checked with overlaps(), which treats times as half-open, so a meeting may start when another ends (409 on a clash).",
+          "store.add gives the booking an id and keeps it in memory; the response is 201 with the booking."
+        ]
+      },
+      {
+        "id": "R2",
+        "text": "Suppose a route throws an HttpError, or an awaited call inside it rejects. What happens next, and what does the client get back?",
+        "files": [
+          "src/app.js",
+          "src/errors.js"
+        ],
+        "looks_for": [
+          "Express 5 passes what an async route throws, and promises it returns that reject, to the error-handling middleware registered last in createApp (Express 4 needed next(err) or a wrapper for that).",
+          "The handler uses err.status (HttpError sets it, and express.json's parse errors carry 400) and replies with {error: message}.",
+          "An error without a status becomes a 500 with a general message and is logged, so internal details don't reach the client.",
+          "A request no route matches falls through to the 404 handler just before it."
+        ]
+      },
+      {
+        "id": "R3",
+        "text": "Where are bookings kept, and what would go wrong if two copies of this service ran behind a load balancer?",
+        "files": [
+          "src/bookings.js",
+          "src/app.js"
+        ],
+        "looks_for": [
+          "BookingStore keeps them in a Map in the process's memory, a new store for each createApp call, with ids from a counter.",
+          "Each copy would have its own bookings: the clash check only sees its own copy's, so a room could be double-booked, and the same ids would be handed out twice.",
+          "A booking made through one copy can't be seen or cancelled through the other.",
+          "It needs a shared database, with the clash check and the save done atomically (a transaction or an exclusion constraint) and ids from the database.",
+          "Even in one process, the clash check and the save are separate steps with awaits between them, so two requests could interleave once the store really waits on a database."
+        ]
+      }
+    ]
+  },
+  "features": [
+    {
+      "id": "reschedule",
+      "title": "Reschedule a booking",
+      "difficulty": 2,
+      "ticket": {
+        "title": "Let people move a booking to another time",
+        "body": "People keep cancelling and re-booking just to change a meeting's time. Add PATCH /bookings/:id, whose body has the new start and end (the room stays the same):\n- Only the person who made the booking, or facilities, can move it: 403 for anyone else, and 401 without the X-User header.\n- The new times follow the same rules as a new booking (400 when one is broken).\n- A move onto another booking is refused with 409; overlapping the booking's own old time is fine.\n- Respond with 200 and the moved booking. Its old time is free straight away.\n- An unknown booking: 404."
+      },
+      "acceptance_tests": [
+        "the owner can move a booking to a free time",
+        "a booking can move to a time that overlaps its old one",
+        "only the person who made a booking can move it",
+        "a booking cannot move onto another booking",
+        "a moved booking still follows the booking rules",
+        "the old time is free once a booking moves",
+        "moving an unknown booking is not found",
+        "moving a booking needs to say who is asking"
+      ],
+      "reference": [
+        {
+          "file": "src/bookings.js",
+          "find": "  async remove(id) {\n    return this.#bookings.delete(String(id));\n  }\n",
+          "replace": "  async remove(id) {\n    return this.#bookings.delete(String(id));\n  }\n\n  async update(id, changes) {\n    const current = this.#bookings.get(String(id));\n    if (!current) return null;\n    const updated = { ...current, ...changes };\n    this.#bookings.set(updated.id, updated);\n    return updated;\n  }\n"
+        },
+        {
+          "file": "src/app.js",
+          "find": "  app.delete(\"/bookings/:id\", async (req, res) => {\n",
+          "replace": "  app.patch(\"/bookings/:id\", async (req, res) => {\n    const user = caller(req);\n    const booking = await store.get(req.params.id);\n    if (!booking) throw new HttpError(404, \"There's no booking with that id.\");\n    if (booking.user !== user && !ADMINS.includes(user)) {\n      throw new HttpError(403, \"Only the person who made a booking can move it.\");\n    }\n    const body = req.body ?? {};\n    const start = parseTime(body.start);\n    const end = parseTime(body.end);\n    if (!start || !end) throw new HttpError(400, \"start and end must be UTC times like 2026-03-02T09:00:00Z.\");\n    checkTimes(start, end, now()); // the same rules as a new booking\n    const others = (await store.inRoom(booking.room)).filter((b) => b.id !== booking.id);\n    if (others.some((b) => overlaps(b, { start, end }))) {\n      throw new HttpError(409, \"The room is already booked for part of that time.\");\n    }\n    res.json(await store.update(booking.id, { start, end }));\n  });\n\n  app.delete(\"/bookings/:id\", async (req, res) => {\n"
+        }
+      ],
+      "mutants": [
+        {
+          "id": "clashes-with-itself",
+          "title": "The clash check includes the booking being moved",
+          "edits": [
+            {
+              "file": "src/app.js",
+              "find": "const others = (await store.inRoom(booking.room)).filter((b) => b.id !== booking.id);",
+              "replace": "const others = await store.inRoom(booking.room);"
+            }
+          ]
+        },
+        {
+          "id": "anyone-can-move",
+          "title": "Anyone can move a booking",
+          "edits": [
+            {
+              "file": "src/app.js",
+              "find": "    if (booking.user !== user && !ADMINS.includes(user)) {\n      throw new HttpError(403, \"Only the person who made a booking can move it.\");\n    }\n",
+              "replace": ""
+            }
+          ]
+        },
+        {
+          "id": "rules-skipped",
+          "title": "A move skips the booking rules",
+          "edits": [
+            {
+              "file": "src/app.js",
+              "find": "    checkTimes(start, end, now()); // the same rules as a new booking\n",
+              "replace": ""
+            }
+          ]
+        },
+        {
+          "id": "old-time-kept",
+          "title": "The move isn't saved",
+          "edits": [
+            {
+              "file": "src/app.js",
+              "find": "    res.json(await store.update(booking.id, { start, end }));",
+              "replace": "    res.json({ ...booking, start, end });"
+            }
+          ]
+        },
+        {
+          "id": "unknown-crashes",
+          "title": "An unknown booking crashes the move",
+          "edits": [
+            {
+              "file": "src/app.js",
+              "find": "    if (!booking) throw new HttpError(404, \"There's no booking with that id.\");\n    if (booking.user !== user && !ADMINS.includes(user)) {\n      throw new HttpError(403, \"Only the person who made a booking can move it.\");",
+              "replace": "    if (booking.user !== user && !ADMINS.includes(user)) {\n      throw new HttpError(403, \"Only the person who made a booking can move it.\");"
+            }
+          ]
+        }
+      ],
+      "probes": [
+        "Where did you put the clash check for a move, and how does it avoid clashing with the booking itself?",
+        "What happens if two people move bookings into the same free slot at the same moment?",
+        "Which of the ticket's rules do your own tests check, and which would you add next?"
+      ]
+    }
+  ]
+}

@@ -132,6 +132,7 @@ export default function InterviewRoom({ roomId }) {
   useEffect(() => { answerModeRef.current = answerMode; }, [answerMode]);
   const coding = (room?.stages || []).some(s => s.type === 'fix' || s.type === 'build');
   const reading = (room?.stages || []).some(s => s.type === 'read');
+  const inStack = room?.coding_task?.stack ? ` (${room.coding_task.stack})` : '';   // the task's language, told before joining
   useEffect(() => { transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [transcript, liveCaption]);
 
   const SpeechRecognitionCtor = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
@@ -812,8 +813,8 @@ export default function InterviewRoom({ roomId }) {
               <div className="animate-fade-up">
                 <p className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-signal-300">(01) Interview room / Lobby</p>
                 <h1 className="display text-[44px] sm:text-[64px] mt-6">Hi {firstName}.<br /><span className="text-cream/35">Ready when you are.</span></h1>
-                <p className="mt-6 max-w-md text-[15px] leading-relaxed text-cream/60">This is {typedMode ? 'an' : 'a spoken'} interview for the <span className="text-cream">{room.role_title}</span> role. An AI interviewer asks each question out loud and shows it on screen, and you {typedMode ? 'type your answer' : 'answer by speaking'}. Take your time; there are no trick questions.{reading && coding ? ' You’ll also read some code and talk it through, then do a short coding exercise in the browser, so use a laptop or desktop.'
-                  : coding ? ' Part of it is a short coding exercise in the browser, so use a laptop or desktop.' : reading ? ' Part of it is reading some code and talking it through, so use a laptop or desktop.' : ''}{(room.stages || []).some(s => s.type === 'defend') && ' Afterwards, the interviewer asks a few questions about your own work on it.'}{(room.stages || []).some(s => s.type === 'close') && ' At the end, there\'s time for your own questions about the role.'}</p>
+                <p className="mt-6 max-w-md text-[15px] leading-relaxed text-cream/60">This is {typedMode ? 'an' : 'a spoken'} interview for the <span className="text-cream">{room.role_title}</span> role. An AI interviewer asks each question out loud and shows it on screen, and you {typedMode ? 'type your answer' : 'answer by speaking'}. Take your time; there are no trick questions.{reading && coding ? ` You’ll also read some code${inStack} and talk it through, then do a short coding exercise in the browser, so use a laptop or desktop.`
+                  : coding ? ` Part of it is a short coding exercise${inStack} in the browser, so use a laptop or desktop.` : reading ? ` Part of it is reading some code${inStack} and talking it through, so use a laptop or desktop.` : ''}{(room.stages || []).some(s => s.type === 'defend') && ' Afterwards, the interviewer asks a few questions about your own work on it.'}{(room.stages || []).some(s => s.type === 'close') && ' At the end, there\'s time for your own questions about the role.'}</p>
               </div>
               <div className="animate-fade-up" style={{ animationDelay: '100ms' }}>
                 <dl className="grid grid-cols-2 sm:grid-cols-3 border-t border-white/[0.08]">
@@ -924,7 +925,7 @@ export default function InterviewRoom({ roomId }) {
               </div>
             </section>
             {tourOpen && (
-              <WorkspaceTour rules={room.ai_rules} defend={(room.stages || []).some(s => s.type === 'defend')} build={(room.stages || []).some(s => s.type === 'build')}
+              <WorkspaceTour rules={room.ai_rules} task={room.coding_task} defend={(room.stages || []).some(s => s.type === 'defend')} build={(room.stages || []).some(s => s.type === 'build')}
                 onClose={(result) => { setTourOpen(false); if (result === 'done') setTourDone(true); }} />
             )}
           </div>

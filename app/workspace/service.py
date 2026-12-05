@@ -12,6 +12,8 @@
 
 Hidden tests never enter a candidate's box; grading runs them in a separate, fresh one. Calls that
 resume a timed-out Vercel session update state["box"], so callers save the state after each call.
+The test and start commands come from the task's manifest (stacks.py fills them in); a JavaScript task's
+boxes run the helper scripts below with Node, so its sandbox needs no Python.
 """
 from __future__ import annotations
 
@@ -23,13 +25,13 @@ import random
 import secrets
 from typing import Any
 
-from app.workspace import tasks
+from app.workspace import stacks, tasks
 from app.workspace.junit import parse_junit
 from app.workspace.runner import (INTERVIEW_MAX_S, Box, LocalRunner, SandboxError, SandboxGone, SandboxNotFound,
                                   VercelSandboxRunner, clean_path, get_runner)
 
 REPORT_DIR = ".talentops"                      # results the server reads; hidden from the candidate
-IGNORED_DIRS = (".git", REPORT_DIR, "__pycache__", ".pytest_cache")
+IGNORED_DIRS = (".git", REPORT_DIR, "__pycache__", ".pytest_cache", "node_modules")
 MAX_FILE_BYTES = 200_000
 MAX_FILES = 300
 OUTPUT_SHOWN = 8_000                           # characters of test output shown to the candidate
@@ -52,6 +54,26 @@ for base, dirs, names in os.walk("."):
             out[p] = None
 os.makedirs(sys.argv[3], exist_ok=True)
 json.dump(out, open(os.path.join(sys.argv[3], "snapshot.json"), "w"))
+"""
+# The same in Node, for a JavaScript task's boxes (newlines read as Python's text mode reads them).
+_SNAPSHOT_JS = r"""
+const fs = require("fs"), path = require("path");
+const [skipArg, limitArg, outDir] = process.argv.slice(1);
+const skip = new Set(skipArg.split(",")), limit = Number(limitArg), out = {};
+const decoder = new TextDecoder("utf-8", { fatal: true });
+const walk = (dir) => {
+  const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  for (const e of entries) {
+    const p = dir === "." ? e.name : dir + "/" + e.name;
+    if (e.isDirectory()) { if (!skip.has(e.name)) walk(p); continue; }
+    if (!e.isFile()) continue;
+    if (fs.statSync(p).size > limit) { out[p] = null; continue; }
+    try { out[p] = decoder.decode(fs.readFileSync(p)).replace(/\r\n?/g, "\n"); } catch { out[p] = null; }
+  }
+};
+walk(".");
+fs.mkdirSync(outDir, { recursive: true });
+fs.writeFileSync(path.join(outDir, "snapshot.json"), JSON.stringify(out));
 """
 
 
@@ -87,7 +109,8 @@ async def open_workspace(room_id: str, task_id: str, bug_ids: list[str], *, minu
     m = tasks.manifest(task_id)
     files = tasks.workspace_files(task_id, bug_ids)              # validated bugs only, no hidden tests
     box = await _create_from_base(runner, m["stack"], f"{prefix}-{room_id}", persistent=True,
-                                  timeout_s=min(int(minutes) * 60 + 600, INTERVIEW_MAX_S))
+                                  timeout_s=min(int(minutes) * 60 + 600, INTERVIEW_MAX_S),
+                                  files=tasks.base_files(task_id))
     try:
         await runner.write_files(box, files)
         # One fresh commit, so the history can't show where the bugs were put (when the box has git).
@@ -103,17 +126,31 @@ async def open_workspace(room_id: str, task_id: str, bug_ids: list[str], *, minu
             "initial": {path: _hash(text) for path, text in files.items()}}
 
 
-async def _create_from_base(runner: Any, stack: dict[str, Any], name: str, *, persistent: bool, timeout_s: int) -> Box:
-    """A locked-down box from the stack's base snapshot; a base that has disappeared is rebuilt once."""
-    snapshot_id = await runner.ensure_base(stack)
+async def _create_from_base(runner: Any, stack: dict[str, Any], name: str, *, persistent: bool, timeout_s: int,
+                            files: dict[str, str] | None = None) -> Box:
+    """A locked-down box from the stack's base snapshot (`files`: a JavaScript task's package.json and
+    package-lock.json); a base that has disappeared is rebuilt once."""
+    snapshot_id = await runner.ensure_base(stack, files)
     try:
         return await runner.create(name, snapshot_id=snapshot_id, network=False, timeout_s=timeout_s, persistent=persistent)
     except (SandboxNotFound, SandboxGone):
         if not snapshot_id:
             raise
-        runner.forget_base(stack)
-        return await runner.create(name, snapshot_id=await runner.ensure_base(stack), network=False,
+        runner.forget_base(stack, files)
+        return await runner.create(name, snapshot_id=await runner.ensure_base(stack, files), network=False,
                                    timeout_s=timeout_s, persistent=persistent)
+
+
+def _modules(box: Box) -> str:
+    """Where a JavaScript task's packages are in this box: node_modules beside the project."""
+    return f"{box.home}/node_modules"
+
+
+def _helper(task_id: str, box: Box, script_py: str, script_js: str) -> list[str]:
+    """A helper script run inline: with Node in a JavaScript task's box, else with the box's Python."""
+    if tasks.language(task_id) == stacks.JAVASCRIPT:
+        return ["node", "-e", script_js]
+    return [box.python, "-c", script_py]
 
 
 def _box(state: dict[str, Any]) -> Box:
@@ -123,8 +160,8 @@ def _box(state: dict[str, Any]) -> Box:
 async def _snapshot(state: dict[str, Any], runner: Any = None) -> dict[str, str | None]:
     runner = runner or runner_for(state)
     box = _box(state)
-    result = await runner.run(box, [box.python, "-c", _SNAPSHOT, ",".join(IGNORED_DIRS), str(MAX_FILE_BYTES), REPORT_DIR],
-                              timeout_s=60)
+    result = await runner.run(box, _helper(state["task_id"], box, _SNAPSHOT, _SNAPSHOT_JS)
+                              + [",".join(IGNORED_DIRS), str(MAX_FILE_BYTES), REPORT_DIR], timeout_s=60)
     if not result.ok:
         raise SandboxError(f"Couldn't list the workspace files: {result.stderr[-300:]}")
     data = await runner.read_file(box, f"{REPORT_DIR}/snapshot.json")
@@ -174,10 +211,11 @@ async def run_tests(state: dict[str, Any], runner: Any = None) -> dict[str, Any]
     box = _box(state)
     run = tasks.manifest(state["task_id"])["run"]
     report = f"{REPORT_DIR}/junit.xml"
-    await runner.run(box, ["rm", "-f", report], timeout_s=30)                 # never show a previous run's results
-    cmd = [box.python if c == "python" else c for c in run["test"]] + [f"--junitxml={report}", tasks.VISIBLE_DIR]
+    # Never show a previous run's results; the folder must exist (Node's test runner doesn't make it).
+    await runner.run(box, ["sh", "-c", 'mkdir -p "$0" && rm -f "$1"', REPORT_DIR, report], timeout_s=30)
+    cmd = stacks.test_command(run, python=box.python, modules=_modules(box), report=report, tests=[tasks.VISIBLE_DIR])
     result = await runner.run(box, cmd, timeout_s=int(run.get("timeout_s", 60)))
-    cases = parse_junit(await runner.read_file(box, report) or "")
+    cases = parse_junit(await runner.read_file(box, report) or "", root=box.root)
     state["box"] = box.to_dict()
     output = (result.stdout + ("\n" + result.stderr if result.stderr.strip() else "")).strip()
     return {"ok": result.ok, "exit_code": result.exit_code, "timed_out": result.timed_out,
@@ -214,34 +252,53 @@ async def run_suite(task_id: str, files: dict[str, str], test_dirs: list[str], *
     """Run tests on a fixed set of files in a fresh box that is deleted afterwards (final grading)."""
     runner = runner or get_runner()
     m = tasks.manifest(task_id)
-    box = await _create_from_base(runner, m["stack"], name, persistent=False, timeout_s=10 * 60)
+    box = await _create_from_base(runner, m["stack"], name, persistent=False, timeout_s=10 * 60,
+                                  files=tasks.base_files(task_id))
     try:
-        await runner.write_files(box, files)
+        # The report's folder must exist: Node's test runner doesn't make it (pytest and Vitest do).
+        await runner.write_files(box, {**files, f"{REPORT_DIR}/.keep": ""})
         report = f"{REPORT_DIR}/junit.xml"
-        cmd = [box.python if c == "python" else c for c in m["run"]["test"]] + [f"--junitxml={report}", *test_dirs]
+        cmd = stacks.test_command(m["run"], python=box.python, modules=_modules(box), report=report, tests=test_dirs)
         result = await runner.run(box, cmd, timeout_s=int(m["run"].get("timeout_s", 60)))
-        started = await runner.run(box, [box.python if c == "python" else c for c in m["run"]["start_check"]], timeout_s=60)
-        cases = parse_junit(await runner.read_file(box, report) or "")
+        started = await runner.run(box, stacks.start_command(m["run"], python=box.python, modules=_modules(box)),
+                                   timeout_s=60)
+        cases = parse_junit(await runner.read_file(box, report) or "", root=box.root)
     finally:
         await runner.destroy(box)
     return {"started": started.ok, "timed_out": result.timed_out, "cases": cases,
             "output": (result.stdout + result.stderr)[-OUTPUT_SHOWN:]}
 
 
-# Runs pytest once per variant, each in its own folder, and notes which runs timed out.
+# Runs the tests once per variant, each in its own folder, and notes which runs timed out. spec["cmd"] is
+# the task's test command (stacks.template) with {report} and {tests} still to fill in.
 _VARIANTS = r"""
 import json, os, subprocess, sys
 spec = json.load(open(sys.argv[1]))
 timed_out = {}
 for folder in spec["folders"]:
     report = os.path.abspath(os.path.join(spec["reports"], folder + ".xml"))
+    cmd = [p for c in spec["cmd"] for p in (spec["paths"] if c == "{tests}" else [c.replace("{report}", report)])]
     try:
-        subprocess.run(spec["cmd"] + ["--junitxml=" + report, *spec["paths"]], cwd=os.path.join(spec["root"], folder),
-                       timeout=spec["timeout"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(cmd, cwd=os.path.join(spec["root"], folder), timeout=spec["timeout"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         timed_out[folder] = False
     except subprocess.TimeoutExpired:
         timed_out[folder] = True
 json.dump(timed_out, open(os.path.join(spec["reports"], "variants.json"), "w"))
+"""
+# The same in Node (a .cjs file, so a project with "type": "module" doesn't change how it loads).
+_VARIANTS_JS = r"""
+const fs = require("fs"), path = require("path"), { spawnSync } = require("child_process");
+const spec = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+const timedOut = {};
+for (const folder of spec.folders) {
+  const report = path.resolve(spec.reports, folder + ".xml");
+  const cmd = spec.cmd.flatMap((c) => (c === "{tests}" ? spec.paths : [c.split("{report}").join(report)]));
+  const r = spawnSync(cmd[0], cmd.slice(1), { cwd: path.join(spec.root, folder), timeout: spec.timeout * 1000,
+                                               stdio: "ignore", killSignal: "SIGKILL" });
+  timedOut[folder] = Boolean(r.error && r.error.code === "ETIMEDOUT");
+}
+fs.writeFileSync(path.join(spec.reports, "variants.json"), JSON.stringify(timedOut));
 """
 
 
@@ -255,15 +312,19 @@ async def run_variants(task_id: str, variants: dict[str, dict[str, str]], test_p
     folders = {v: secrets.token_hex(4) for v in variants}
     order = list(folders.values())
     random.SystemRandom().shuffle(order)
-    box = await _create_from_base(runner, m["stack"], name, persistent=False, timeout_s=10 * 60)
+    box = await _create_from_base(runner, m["stack"], name, persistent=False, timeout_s=10 * 60,
+                                  files=tasks.base_files(task_id))
+    js = stacks.language(m["stack"]) == stacks.JAVASCRIPT
     try:
         files = {f"v/{folders[v]}/{p}": t for v, vf in variants.items() for p, t in vf.items()}
-        spec = {"folders": order, "root": "v", "reports": REPORT_DIR, "paths": test_paths, "timeout": VARIANT_TIMEOUT_S,
-                "cmd": [box.python if c == "python" else c for c in m["run"]["test"]]}
+        spec = {"folders": order, "root": "v", "reports": REPORT_DIR, "timeout": VARIANT_TIMEOUT_S,
+                "paths": stacks.test_paths(test_paths, m["run"].get("test_glob")),
+                "cmd": stacks.template(m["run"]["test"], python=box.python, modules=_modules(box))}
+        script = f"{REPORT_DIR}/variants.cjs" if js else f"{REPORT_DIR}/variants.py"
         files[f"{REPORT_DIR}/variants_spec.json"] = json.dumps(spec)
-        files[f"{REPORT_DIR}/variants.py"] = _VARIANTS
+        files[script] = _VARIANTS_JS if js else _VARIANTS
         await runner.write_files(box, files)
-        await runner.run(box, [box.python, f"{REPORT_DIR}/variants.py", f"{REPORT_DIR}/variants_spec.json"],
+        await runner.run(box, ["node" if js else box.python, script, f"{REPORT_DIR}/variants_spec.json"],
                          timeout_s=min(9 * 60, len(order) * (VARIANT_TIMEOUT_S + 5) + 60))
         try:
             timed_out = json.loads(await runner.read_file(box, f"{REPORT_DIR}/variants.json") or "{}")
@@ -271,7 +332,8 @@ async def run_variants(task_id: str, variants: dict[str, dict[str, str]], test_p
             timed_out = {}
         out = {}
         for v, folder in folders.items():
-            cases = parse_junit(await runner.read_file(box, f"{REPORT_DIR}/{folder}.xml") or "")
+            cases = parse_junit(await runner.read_file(box, f"{REPORT_DIR}/{folder}.xml") or "",
+                                root=f"{box.root}/v/{folder}")
             # "ran": the variant's run finished or hit its own time limit (not cut off with the whole box)
             out[v] = {"cases": cases, "timed_out": bool(timed_out.get(folder)), "ran": folder in timed_out}
     finally:

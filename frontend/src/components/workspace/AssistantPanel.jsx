@@ -113,7 +113,7 @@ function Hypothesis({ summary, client, onResponse, disabled }) {
               : 'Until you write it, the assistant answers “where’s the bug?” with a question.'}
           </p>
           <textarea value={text} onChange={e => setText(e.target.value)} rows={2} maxLength={600} disabled={disabled || saving}
-            placeholder="For example: the discount is applied after tax in pricing.py"
+            placeholder="For example: the total is wrong because the discount is applied after tax"
             className="mt-2 w-full resize-none bg-black/30 border border-white/10 focus:border-signal-300/50 rounded-[6px] px-2.5 py-1.5 text-[12.5px] text-cream placeholder:text-cream/25 outline-none" />
           {error && <p className="mt-1 text-[11.5px] text-rose-300">{error}</p>}
           <div className="mt-1.5 flex items-center gap-2">

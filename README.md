@@ -29,6 +29,8 @@ An AI-assisted hiring platform: hiring managers request roles, recruiters publis
    - **Standard · 60 min:** Talk (10 min), Read (6 min reading the task's code, with no AI), Fix (18 min), Build (14 min, a small feature in the same codebase), Defend (9 min), then Close (3 min). It needs a sandbox runner too.
    - **Replaced:** the earlier Coding screen · 30 min and Coding demo · 15 min had no Defend stage. They can't be scheduled any more, but interviews already booked with them still run.
 
+   **The coding task:** for a format with code, the recruiter also picks the task: Python · FastAPI, JavaScript · Express or JavaScript · React (see [Coding tasks](#coding-tasks-for-the-read-fix-and-build-stages)). The form lists the tasks proved for the format, the format's own first. Scheduling refuses a task that isn't validated for the format or has too few Read questions. The lobby tells the candidate the task's language.
+
    A private room is created and the invite is emailed. The room opens 15 minutes before the slot.
 
    **Accommodations** (`app/rooms/accommodations.py`): the recruiter can arrange them when scheduling, or later until the interview starts (Interviews → ⋯ → Adjustments, which emails the updated invitation). The invitation tells candidates to reply if they need one.
@@ -44,7 +46,7 @@ An AI-assisted hiring platform: hiring managers request roles, recruiters publis
    - the microphone, with a level meter, or the note that answers are typed;
    - a test sound (a chime and a spoken line) that asks whether they heard it;
    - the browser and the screens: voice support, a second screen, and for coding formats full screen and the window's width;
-   - in coding formats, a one-minute tour of the workspace (tickets, editor, tests, submitting, the AI assistant, the timer);
+   - in coding formats, a one-minute tour of the workspace (tickets, editor, tests, submitting, the AI assistant, the timer), with the task's own files;
    - consent to recording, to the integrity checks (see [Integrity](#integrity)) and to this interview's rules for AI (the assistant's mode and message limit, and no other AI tools or help).
 
    What it found is sent with the start of the interview and shown to the hiring team. Then the candidate joins. The AI interviewer speaks each question; the candidate answers out loud. The browser detects the end of each answer and the audio is transcribed (Groq Whisper).
@@ -149,7 +151,9 @@ The coding stages give the candidate a real codebase: to read (Read), with bugs 
 | `validation.json` | The validator's proof: each bug, each ladder of bugs, each feature, tied to the task's fingerprint | Server only |
 | `calibration.json` | Solve rates per bug from graded interviews, the difficulty they point to, and the bugs retired | Server only |
 
-The first task, `py-fastapi-orders`, is a small FastAPI orders service with three bugs of rising difficulty:
+There are three tasks, one for each stack. The recruiter picks one when scheduling.
+
+**`py-fastapi-orders`** (Python · FastAPI, tested with pytest) is a small orders service with three bugs of rising difficulty:
 1. A discount boundary that a visible test already shows.
 2. A rounding mode that no visible test catches, so the candidate must reproduce it themselves.
 3. A stale cache after refunds: the symptom shows in one endpoint, but the cause is in another file.
@@ -157,6 +161,22 @@ The first task, `py-fastapi-orders`, is a small FastAPI orders service with thre
 Bug Forge (below) has added 9 more bugs, so the three tickets have 4, 5 and 2 variants, and the validator has proved 12 ladders from them.
 
 It also has three Read questions and one feature, order cancellation, with 5 acceptance tests and 5 mutants. A mutant is a planted mistake in the reference solution, such as cancelling twice refunding twice; the candidate's tests should catch it.
+
+**`node-express-bookings`** (JavaScript · Express 5, tested with Node's own test runner) books meeting rooms: opening hours, room sizes, clashes and cancellations. Its bugs:
+1. A meeting that starts as another ends counts as a clash. A visible test shows it.
+2. A meeting larger than the room is booked anyway: a capacity check that is async isn't awaited. No visible test catches it.
+3. Once anyone has viewed the schedule, owners can't cancel their bookings: the public view changes the stored booking, not a copy.
+
+Its feature is rescheduling a booking (8 acceptance tests, 5 mutants).
+
+**`react-support-inbox`** (JavaScript · React 19, tested with Vitest, jsdom and Testing Library) is an inbox where support agents filter, search and resolve customer tickets. Its bugs:
+1. A search with a capital letter finds nothing. A visible test shows it.
+2. Resolving a ticket opens another ticket's message: the rows are keyed by their position. No visible test catches it.
+3. A resolved ticket comes back when another one is resolved: a callback builds on the list from the first render.
+
+Its feature is resolving several tickets at once (6 acceptance tests, 5 mutants).
+
+Each JavaScript task has three Read questions and only its three hand-written bugs, since Bug Forge works on Python so far. Its packages are locked in `base/package-lock.json`, which is part of its fingerprint. What differs by language (test files, test names, report names and the commands' placeholders) is in `app/workspace/stacks.py`, and the manifest holds the commands.
 
 A bug is used in interviews only after the validator has proved it. The validator checks that:
 - the clean project passes every test and starts;
@@ -172,6 +192,7 @@ A feature is used only after the validator has proved that:
 
 ```bash
 python scripts/validate_task.py py-fastapi-orders     # writes validation.json, tied to the task's fingerprint
+python scripts/validate_task.py --all                 # every task
 ```
 
 Changing the code, the tests, the manifest or the forged bugs invalidates the proof until the task is validated again.
@@ -207,7 +228,7 @@ Each interview draws one usable ladder, picked by its room, and keeps it from Re
 
 **Where the code runs** (`app/workspace/runner.py`, `service.py`):
 - **Vercel Sandbox:** microVMs driven from the Python backend through its REST API, so there's no extra service.
-  - **Base snapshot:** each task stack gets one, built once. This is the only time a sandbox may reach the network, and only PyPI.
+  - **Base snapshot:** each task stack gets one, built once. This is the only time a sandbox may reach the network: only PyPI for a Python task, or only the npm registry for a JavaScript one, which installs its lockfile into `node_modules` beside the project (Node 24).
   - **Per interview:** each interview gets a named sandbox made from that snapshot, with no network, 1 vCPU and no secrets. The candidate's repo, with the bugs injected, is uploaded as a single fresh commit.
   - **Running tests:** tests run as commands with time limits, and results are read from a JUnit report.
   - **Timeouts:** a session that hits Vercel Hobby's 45-minute limit resumes from its automatic snapshot with the files intact.
@@ -234,6 +255,7 @@ Each interview draws one usable ladder, picked by its room, and keeps it from Re
 **Where the code lives:**
 - `app/workspace/controller.py` runs the stage, draws its ticket ladder and runs the feature;
 - `app/workspace/forge.py` is Bug Forge, and `app/workspace/validation.py` the validator;
+- `app/workspace/stacks.py` holds what differs by language;
 - `app/workspace/grading.py` grades the final code, and `app/services/scoring.py` turns that into ratings;
 - `app/workspace/events.py` keeps the event log and proves each replay;
 - `frontend/src/components/workspace/` holds the editor, the recorder, the replay viewer and the observers' live view (`live.js`, `LiveWorkspace.jsx`);
@@ -253,7 +275,7 @@ When the interview is evaluated, `app/workspace/grading.py` grades the candidate
   - **Their own tests:** how many pass, and which reproduce a bug. A test reproduces a bug when it fails with an assertion on the starting code and passes on the final code.
   - **The feature (Build):** accepted (every acceptance test passes), partly built or not built, whether it was accepted during the stage, and their plan.
   - **Test strength:** their own tests run against the reference solution with bugs seeded into it one at a time: the bugs of the tickets they reached and, after Build, the feature's mutants. A test counts only when it passes on the reference, and a seeded bug is caught when one of those tests fails on it. The report lists each seeded bug, caught or missed, and which test caught it.
-  - **Lint:** new pyflakes warnings in the Python files they changed or added. Warnings already in the starting code don't count.
+  - **Lint:** new pyflakes warnings in the Python files they changed or added. Warnings already in the starting code don't count. JavaScript isn't linted yet, so its lint shows as not measured.
 - **Reproducible:** the result is stored with a hash of the files it graded, and the same files always give the same result. If the sandbox fails, the evaluation retries up to 3 times, then reports the ratings as not measured instead of guessing.
 
 The ratings follow written rules (`app/services/scoring.py`):
@@ -265,6 +287,7 @@ The ratings follow written rules (`app/services/scoring.py`):
 | Building a feature (Build) | Accepted, with a plan, and no new lint warnings | Accepted | Part of it works: some of the checks it needs pass | Not built |
 
 - **Penalty:** each official test their changes broke takes a point off Debugging, never below 1 (off Building when there's no Fix stage).
+- **JavaScript tasks:** with no linter yet, a 4 in Building rests on the feature and the plan.
 - **Older gradings:** one from before test strength existed stops Testing at 3, as before.
 - **Uncertain results:** a rating is marked uncertain, and the scorecard says why, when:
   - the final code doesn't start or its tests time out (then only the fixes verified at submission count);
@@ -433,7 +456,7 @@ app/
                          job boards, hiring store, interview kits, LLM client, logging, fairness,
                          scoring, evidence, agreement metrics, golden set
   evals/golden_set.json  role-played interviews with known levels, for measuring the evaluator
-  tasks/                 coding tasks for the Fix stage (repo, visible and hidden tests, bugs)
+  tasks/                 coding tasks for Read, Fix and Build (Python, Node, React): repo, tests, bugs, features
   workspace/             task bank loader, Bug Forge, bug validator, sandbox runners (Vercel Sandbox, local),
                          the candidate workspace service, the AI assistant, and analytics (how
                          the candidate worked, for the report)
@@ -459,7 +482,7 @@ vercel.json              Vercel Services config (frontend + backend, /api routin
 
 ## Running locally
 
-**Requirements:** Python 3.11+, Node 20+, a Supabase project, a Groq API key. Server-side text-to-speech uses macOS `say`; on other systems the browser voice is used.
+**Requirements:** Python 3.11+, Node 24 (the JavaScript coding tasks run on it, as in the sandbox; the frontend alone needs 20+), a Supabase project, a Groq API key. Server-side text-to-speech uses macOS `say`; on other systems the browser voice is used.
 
 ```bash
 # 1. Backend
@@ -475,6 +498,8 @@ npm run dev                     # http://localhost:5173 (proxies /api to :8000)
 # 3. Tests (from the project root)
 python -m pytest tests          # offline: no Supabase, Groq or email needed
 ```
+
+The first time a JavaScript task runs on your machine, `npm ci` installs its locked packages into `data/workspaces/_bases/`, which needs the network once. Until then, the tests that need those packages are skipped.
 
 **Database:** run `db/schema.sql` on an empty Supabase project, then the files in `supabase/migrations/` in name order (the last one creates `app_documents`). Note that `db/schema.sql` drops existing TalentOps tables first.
 

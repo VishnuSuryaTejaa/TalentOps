@@ -26,7 +26,8 @@ A feature (the Build stage) is kept only if all of these hold:
 
 The local runner executes the task's own (trusted) code in a temporary folder, with a minimal
 environment so no secrets reach it. The Vercel Sandbox runner (build item 7) replaces it for
-candidate code.
+candidate code. A JavaScript task's packages are installed once on this machine (runner.local_base) and
+linked in beside each run's project folder.
 """
 from __future__ import annotations
 
@@ -42,9 +43,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from app.workspace import tasks
+from app.workspace import stacks, tasks
 from app.workspace.junit import parse_junit
-from app.workspace.runner import minimal_env
+from app.workspace.runner import local_base, minimal_env
 
 MAX_LADDERS = 12
 WORKERS = max(2, min(8, (os.cpu_count() or 4) - 2))   # runs side by side, each a couple of Python processes
@@ -57,36 +58,57 @@ def _write(files: dict[str, str], root: Path) -> None:
         path.write_text(text, encoding="utf-8")
 
 
-def _env(root: Path) -> dict[str, str]:
-    return {**minimal_env(str(root)), "PYTHONPATH": str(root)}
+def _env(root: Path, home: Path) -> dict[str, str]:
+    return {**minimal_env(str(home)), "PYTHONPATH": str(root)}
 
 
-def _command(cmd: list[str]) -> list[str]:
-    return [sys.executable if c == "python" else c for c in cmd]
+def run_spec(task_id: str, **overrides: Any) -> dict[str, Any]:
+    """The task's run settings for run_local(): its manifest's `run`, its language and, for a JavaScript
+    task, where its packages are installed on this machine (installed the first time)."""
+    from app.config import settings
+    m = tasks.manifest(task_id)
+    lang = stacks.language(m["stack"])
+    modules = ""
+    if lang == stacks.JAVASCRIPT:
+        bases = Path(getattr(settings, "WORKSPACE_DIR", "data/workspaces")).resolve() / "_bases"
+        modules = str(local_base(bases, m["stack"], tasks.base_files(task_id)) / "node_modules")
+    return {**m["run"], **overrides, "language": lang, "modules": modules}
 
 
 def run_local(files: dict[str, str], run: dict[str, Any], test_dirs: list[str]) -> dict[str, Any]:
-    """Run the start check and the tests on these files.
+    """Run the start check and the tests on these files (`run` from run_spec(), or a Python task's
+    manifest `run`).
     Returns {started, timed_out, tests: {name: passed}, where: {name: test folder}, messages: {name: why it failed}, ...}."""
     timeout = int(run.get("timeout_s", 60))
+    lang = run.get("language") or stacks.PYTHON
     with tempfile.TemporaryDirectory(prefix="task-") as tmp:
-        root = Path(tmp)
+        top = Path(tmp)
+        root = top / "project" if lang == stacks.JAVASCRIPT else top     # node_modules sits beside the project
         _write(files, root)
-        report = root / ".junit.xml"
+        modules = str(top / "node_modules")
+        if lang == stacks.JAVASCRIPT:
+            if not run.get("modules"):
+                raise tasks.TaskError("A JavaScript task's runs need its packages: use validation.run_spec().")
+            (top / "node_modules").symlink_to(run["modules"], target_is_directory=True)
+        report = top / ".junit.xml"
+        env = _env(root, top)
         try:
-            started = subprocess.run(_command(run["start_check"]), cwd=root, env=_env(root), capture_output=True,
-                                     text=True, timeout=timeout)
-            done = subprocess.run(_command(run["test"]) + [f"--junitxml={report}", *test_dirs], cwd=root,
-                                  env=_env(root), capture_output=True, text=True, timeout=timeout)
+            started = subprocess.run(stacks.start_command(run, python=sys.executable, modules=modules), cwd=root,
+                                     env=env, capture_output=True, text=True, timeout=timeout)
+            done = subprocess.run(stacks.test_command(run, python=sys.executable, modules=modules, report=str(report),
+                                                      tests=test_dirs),
+                                  cwd=root, env=env, capture_output=True, text=True, timeout=timeout)
         except subprocess.TimeoutExpired:
             return {"started": False, "timed_out": True, "start_error": f"timed out after {timeout} s", "exit_code": None,
                     "tests": {}, "where": {}, "messages": {}, "output": ""}
-        cases = parse_junit(report.read_text(encoding="utf-8")) if report.exists() else []
+        cases = parse_junit(report.read_text(encoding="utf-8"), root=str(root)) if report.exists() else []
+        name = (lambda c: stacks.case_name(c["name"], lang)) if lang == stacks.JAVASCRIPT else (lambda c: c["name"])
         return {"started": started.returncode == 0, "timed_out": False,
-                "start_error": started.stderr[-500:] if started.returncode else "", "exit_code": done.returncode,
-                "tests": {c["name"]: c["passed"] for c in cases}, "where": {c["name"]: c["suite"] for c in cases},
-                "messages": {c["name"]: c["message"] for c in cases if not c["passed"]},
-                "output": done.stdout[-1500:] if not cases else ""}
+                "start_error": (started.stderr or started.stdout)[-500:] if started.returncode else "",
+                "exit_code": done.returncode,
+                "tests": {name(c): c["passed"] for c in cases}, "where": {name(c): c["suite"] for c in cases},
+                "messages": {name(c): c["message"] for c in cases if not c["passed"]},
+                "output": (done.stdout + done.stderr)[-1500:] if not cases else ""}
 
 
 def run_many(jobs: dict[str, tuple[dict[str, str], list[str]]], run: dict[str, Any], runner=run_local,
@@ -133,7 +155,7 @@ class _Jobs:
 
 def validate(task_id: str, runner=run_local, workers: int = WORKERS, max_ladders: int = MAX_LADDERS) -> dict[str, Any]:
     m = tasks.manifest(task_id)
-    run, dirs = m["run"], [tasks.VISIBLE_DIR, tasks.HIDDEN_DIR]
+    run, dirs = run_spec(task_id), [tasks.VISIBLE_DIR, tasks.HIDDEN_DIR]
     repo = tasks.repo_files(task_id)
     suite = {**tasks.visible_tests(task_id), **tasks.hidden_tests(task_id)}
     acceptance = tasks.acceptance_tests(task_id)

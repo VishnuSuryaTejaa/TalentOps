@@ -319,6 +319,45 @@ def _room_to_dict(row: dict[str, Any], candidate: dict[str, Any] | None = None) 
     }
 
 
+def default_task(template: str) -> str:
+    """The coding task a format with code uses when none is chosen."""
+    from app.rooms import stages
+    return (stages.TEMPLATES.get(template) or {}).get("task") or "py-fastapi-orders"
+
+
+def task_problem(task_id: str, template: str) -> str | None:
+    """Why a coding task can't be used for a format, or None when it fits: every bug ticket (Fix) and
+    feature (Build) the format has must be proven by scripts/validate_task.py, and the Read stage needs
+    enough questions about the code."""
+    from app.rooms import stages
+    from app.workspace import tasks as task_bank
+    if task_id not in task_bank.task_ids():
+        return f"There's no coding task called {task_id}."
+    if (len(task_bank.validated_bugs(task_id)) < stages.items_of(template, "fix")
+            or len(task_bank.validated_features(task_id)) < stages.items_of(template, "build")):
+        return "That coding task hasn't been validated for this format. Run scripts/validate_task.py."
+    if len(task_bank.read_questions(task_id)) < stages.items_of(template, "read"):
+        return "That coding task doesn't have enough questions for the Read stage."
+    return None
+
+
+def task_choices(template: str) -> list[dict[str, Any]]:
+    """The coding tasks a recruiter can pick for a format with code: the ones that fit it, the format's
+    own task first."""
+    from app.rooms import stages
+    from app.workspace import stacks, tasks as task_bank
+    if not stages.uses_task(template):
+        return []
+    default = default_task(template)
+    out = []
+    for task_id in sorted(task_bank.task_ids(), key=lambda t: (t != default, t)):
+        if task_problem(task_id, template) is None:
+            m = task_bank.manifest(task_id)
+            out.append({"id": task_id, "title": m["title"], "summary": m.get("summary"),
+                        "stack": stacks.label(m["stack"]), "default": task_id == default})
+    return out
+
+
 def _job_post_text(job: dict[str, Any]) -> str:
     """The job post as plain text: the facts the interviewer can share when the candidate asks about the role."""
     parts = [job.get("summary"), job.get("description"),
@@ -345,9 +384,11 @@ async def schedule_interview(
     ai_policy: str | None = None,
     accommodations: dict[str, Any] | None = None,
     scheduled_by: dict[str, Any] | None = None,
+    task_id: str | None = None,
 ) -> dict[str, Any]:
     """HR schedules an interview: create interview + room, then email the candidate. `accommodations`:
-    extra time and typed answers, if the candidate asked for them (app/rooms/accommodations.py)."""
+    extra time and typed answers, if the candidate asked for them (app/rooms/accommodations.py).
+    `task_id`: the coding task for a format with code (the format's own task when not given)."""
     candidate = await _get_candidate(candidate_id)
     candidate_email = (candidate.get("email") or "").strip()
     if not candidate_email or "@" not in candidate_email:
@@ -375,20 +416,16 @@ async def schedule_interview(
     if ai_policy is not None and ai_policy not in stages.CHOOSABLE_AI_POLICIES:
         raise ValueError(f"Unknown assistant mode: {ai_policy}. Choose pair, explain or off.")
     ai_policy = ai_policy if stages.has_assistant(template) else None
-    task_id = None
     if stages.uses_task(template):
-        from app.workspace import tasks as task_bank
         from app.workspace.runner import runner_kind
         if stages.work_items(template) and runner_kind() == "none":
             raise ValueError("Coding formats need Vercel Sandbox, which isn't set up on this server yet.")
-        task_id = stages.TEMPLATES[template].get("task") or "py-fastapi-orders"
-        # Every bug ticket (Fix) and feature (Build) must be proven by scripts/validate_task.py, and the
-        # Read stage needs enough questions about the code.
-        if (len(task_bank.validated_bugs(task_id)) < stages.items_of(template, "fix")
-                or len(task_bank.validated_features(task_id)) < stages.items_of(template, "build")):
-            raise ValueError("The coding task for this format hasn't been validated. Run scripts/validate_task.py.")
-        if len(task_bank.read_questions(task_id)) < stages.items_of(template, "read"):
-            raise ValueError("The coding task for this format doesn't have enough questions for the Read stage.")
+        task_id = task_id or default_task(template)
+        problem = task_problem(task_id, template)
+        if problem:
+            raise ValueError(problem)
+    else:
+        task_id = None                             # a format without code ignores a task sent with it
 
     # Interview kit: an interview for a job uses the job's approved kit, frozen into the room so
     # later edits can't change it. Interviews that aren't tied to a job use the general kit.
@@ -644,6 +681,27 @@ def _ai_rules(meta: dict[str, Any]) -> dict[str, Any] | None:
     return {**first, **({"build": rules["build"]} if "build" in rules and first.get("stage") != "build" else {})}
 
 
+def _coding_task(meta: dict[str, Any]) -> dict[str, Any] | None:
+    """The coding task's language and a few of its files, for the lobby: the candidate learns the language
+    before joining, and the workspace tour shows the task's own files. Only what the workspace shows anyway:
+    the first two code files by name and the visible test file, never chosen by where the bugs are. None
+    without a task, or with one no longer in the bank."""
+    task_id = meta.get("task_id")
+    if not task_id:
+        return None
+    try:
+        from app.workspace import stacks, tasks
+        lang = tasks.language(task_id)
+        code = sorted(p for p in tasks.repo_files(task_id)
+                      if p.endswith(".py" if lang == stacks.PYTHON else stacks.JS_EXTENSIONS)
+                      and not p.endswith("__init__.py") and ".config." not in p)
+        test = sorted(p for p in tasks.visible_tests(task_id) if tasks.is_test_file(p, lang))
+        return {"stack": stacks.label(tasks.manifest(task_id)["stack"]), "files": code[:2] + test[:1]}
+    except Exception as exc:                     # a task no longer in the bank: say nothing rather than guess
+        logger.warning("The coding task %s couldn't be read for the lobby: %s", task_id, exc)
+        return None
+
+
 async def public_room_info(room_id: str) -> dict[str, Any]:
     """Candidate-safe room details for the lobby (no scores, no internal notes)."""
     row = await _load_room_row(room_id)
@@ -662,6 +720,7 @@ async def public_room_info(room_id: str) -> dict[str, Any]:
         "stages": [{"type": s["type"], "label": s["candidate_label"], "minutes": s["minutes"]}
                    for s in _planned_stages(meta)],
         "ai_rules": _ai_rules(meta),
+        "coding_task": _coding_task(meta),
     }
 
 

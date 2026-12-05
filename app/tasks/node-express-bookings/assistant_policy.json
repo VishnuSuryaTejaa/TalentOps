@@ -1,0 +1,10 @@
+{
+  "read": {"mode": "off"},
+  "fix": {"mode": "pair", "max_messages": 20, "hypothesis_gate": true,
+          "can_see": ["open file", "selection", "file tree", "visible test output", "ticket"],
+          "never_reveal": ["hidden tests", "the bug list", "root causes", "probe questions"]},
+  "build": {"mode": "pair", "max_messages": 12, "plan_gate": true,
+            "can_see": ["open file", "selection", "file tree", "visible test output", "ticket", "their plan"],
+            "never_reveal": ["acceptance tests", "the planted bugs", "the reference solution", "probe questions"]},
+  "defend": {"mode": "off"}
+}

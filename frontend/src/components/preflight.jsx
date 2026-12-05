@@ -148,13 +148,13 @@ export function AiRules({ rules, coding, reading = false }) {
 
 const TOUR_TIME = 'about a minute';
 
-function tourSteps(rules, defend, build) {
+function tourSteps(rules, defend, build, task) {
   const assistant = rules && rules.mode !== 'off';
   const forFeature = build && rules?.build && rules.build.mode !== 'off'
     ? ` For the feature it has ${rules.build.max_messages} messages of its own${rules.build.plan_gate ? ', once your plan is written' : ''}.` : '';
   return [
     { area: 'tickets', title: 'Tickets', text: 'Each ticket is a bug report about a small app. One is open at a time: the next opens when you fix it, or when its time runs out.' },
-    { area: 'files', title: 'Files and the editor', text: 'Open any file from the list. The editor saves your changes by itself every few seconds, so there’s nothing to save.' },
+    { area: 'files', title: 'Files and the editor', text: `${task?.stack ? `The app is written in ${task.stack}. ` : ''}Open any file from the list. The editor saves your changes by itself every few seconds, so there’s nothing to save.` },
     { area: 'run', title: 'Run tests', text: 'Runs the app’s tests on your latest code (⌘ or Ctrl + Enter) and lists what fails. Writing a test that shows the bug is a good idea.' },
     { area: 'submit', title: 'Submit fix', text: 'Checks the open ticket with tests you can’t see. When it passes, the next ticket opens. If it doesn’t, keep going and submit again.' },
     build && { area: 'feature', title: 'Then a feature', text: 'After the tickets comes a small feature, in the same code. Write a short plan first, then build it, add tests for it and press Submit feature. Good tests are part of the work.' },
@@ -163,8 +163,9 @@ function tourSteps(rules, defend, build) {
   ].filter(Boolean);
 }
 
-/** A schematic of the coding workspace; `area` is lit, the rest dimmed. */
-function WorkspaceSketch({ area, assistant }) {
+/** A schematic of the coding workspace; `area` is lit, the rest dimmed. `files`: a few of the task's own. */
+function WorkspaceSketch({ area, assistant, files }) {
+  const shown = files?.length ? files : ['app/orders.py', 'app/main.py', 'tests/test_orders.py'];
   const lit = (a) => (a === area || (a === 'tickets' && area === 'feature') ? 'opacity-100 ring-2 ring-brand-500 ring-offset-2 ring-offset-ink' : 'opacity-35');
   const chip = 'inline-flex items-center gap-1 h-6 px-2 border border-white/15 font-mono text-[8.5px] uppercase tracking-[0.1em] text-cream/80 transition-opacity';
   return (
@@ -186,18 +187,18 @@ function WorkspaceSketch({ area, assistant }) {
           </div>
           <div className={`transition-opacity ${lit('files')}`}>
             <p className="font-mono text-[8px] uppercase tracking-[0.1em] text-cream/40">Files</p>
-            {['app/orders.py', 'app/main.py', 'tests/test_orders.py'].map(f => <p key={f} className="font-mono text-[9px] text-cream/60 truncate">{f}</p>)}
+            {shown.map(f => <p key={f} className="font-mono text-[9px] text-cream/60 truncate">{f}</p>)}
           </div>
         </div>
         <div className="flex flex-col min-w-0">
           <div className={`flex-1 p-2 transition-opacity ${lit('files')}`}>
-            <p className="font-mono text-[8.5px] text-cream/60 border-b border-white/[0.07] pb-1">orders.py</p>
+            <p className="font-mono text-[8.5px] text-cream/60 border-b border-white/[0.07] pb-1">{shown[0].split('/').pop()}</p>
             {[70, 55, 82, 40, 64, 30].map((w, i) => <div key={i} className="mt-1.5 h-1.5 bg-cream/15" style={{ width: `${w}%`, marginLeft: i % 3 ? 12 : 0 }} />)}
           </div>
           <div className={`h-[52px] border-t border-white/[0.07] p-2 transition-opacity ${lit('run')}`}>
             <p className="font-mono text-[8px] uppercase tracking-[0.1em] text-cream/40">Tests</p>
-            <p className="mt-0.5 font-mono text-[8.5px] text-rose-300/90">✕ test_total_with_discount</p>
-            <p className="font-mono text-[8.5px] text-emerald-300/80">✓ test_create_order</p>
+            <p className="mt-1 flex items-center gap-1.5 font-mono text-[8.5px] leading-none text-rose-300/90">✕<span className="h-1.5 w-2/5 bg-rose-300/30" /></p>
+            <p className="mt-0.5 flex items-center gap-1.5 font-mono text-[8.5px] leading-none text-emerald-300/80">✓<span className="h-1.5 w-1/3 bg-emerald-300/25" /></p>
           </div>
         </div>
         {assistant && (
@@ -214,8 +215,8 @@ function WorkspaceSketch({ area, assistant }) {
 }
 
 /** The one-minute tour of the coding workspace, before the interview. onClose('done' | 'skipped'). */
-export function WorkspaceTour({ rules, defend, build = false, onClose }) {
-  const steps = tourSteps(rules, defend, build);
+export function WorkspaceTour({ rules, defend, build = false, task = null, onClose }) {
+  const steps = tourSteps(rules, defend, build, task);
   const [i, setI] = useState(0);
   const nextRef = useRef(null);
   const step = steps[i];
@@ -235,7 +236,7 @@ export function WorkspaceTour({ rules, defend, build = false, onClose }) {
             Skip <X size={12} />
           </button>
         </div>
-        <div className="mt-5"><WorkspaceSketch area={step.area} assistant={Boolean(rules && rules.mode !== 'off')} /></div>
+        <div className="mt-5"><WorkspaceSketch area={step.area} assistant={Boolean(rules && rules.mode !== 'off')} files={task?.files} /></div>
         <h2 id="tour-title" className="display text-[24px] mt-6">{step.title}</h2>
         <p className="mt-2 text-[14px] leading-relaxed text-cream/65 min-h-[66px]" aria-live="polite">{step.text}</p>
         <div className="mt-6 flex items-center gap-3">

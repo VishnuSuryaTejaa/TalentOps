@@ -9,6 +9,8 @@
     tests/hidden/          grading only, as tests_hidden/; never leaves the server
     tests/acceptance/      a feature's acceptance tests, as tests_acceptance/; grading only
     validation.json        the validator's proof, tied to the task's fingerprint
+    base/                  a JavaScript task's package.json and package-lock.json: the packages its
+                           sandbox base installs (runner.ensure_base), with every version locked
     calibration.json       real solve rates per bug, from graded interviews (forge.calibrate); not part of
                            the fingerprint, so it can be refreshed without proving the task again
 
@@ -25,12 +27,13 @@ carry over to the next candidate.
 """
 from __future__ import annotations
 
-import ast
 import hashlib
 import json
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+
+from app.workspace import stacks
 
 TASKS_DIR = Path(__file__).resolve().parent.parent / "tasks"
 VISIBLE_DIR, HIDDEN_DIR = "tests", "tests_hidden"     # where each test set lands in a workspace
@@ -40,9 +43,9 @@ ACCEPTANCE_DIR = "tests_acceptance"                   # a feature's acceptance t
 SECRET_BUG_FIELDS = ("id", "title", "edits", "hidden_tests", "root_cause", "probes", "visible_fails", "category",
                      "difficulty", "source", "operator", "estimate", "where")
 FORGE_FILE, CALIBRATION_FILE = "forge.json", "calibration.json"
-# Files a candidate could use to change how tests run or what they report; grading uses the official copies.
-PROTECTED_NAMES = ("conftest.py", "pyproject.toml", "pytest.ini", "setup.cfg", "tox.ini", "sitecustomize.py",
-                   "usercustomize.py")
+# Files a candidate could use to change how tests run or what they report (pytest's settings, a JavaScript
+# project's package.json and test configuration); grading uses the official copies.
+PROTECTED_NAMES = stacks.ALL_PROTECTED
 
 
 class TaskError(ValueError):
@@ -58,7 +61,8 @@ def _dir(task_id: str) -> Path:
 
 def _read_tree(root: Path) -> dict[str, str]:
     return {p.relative_to(root).as_posix(): p.read_text(encoding="utf-8")
-            for p in sorted(root.rglob("*")) if p.is_file() and "__pycache__" not in p.parts}
+            for p in sorted(root.rglob("*")) if p.is_file() and "__pycache__" not in p.parts
+            and "node_modules" not in p.parts}
 
 
 def task_ids() -> list[str]:
@@ -136,6 +140,18 @@ def check_manifest(m: dict[str, Any]) -> None:
         raise TaskError("Competency weights must add up to 1.")
 
 
+def language(task_id: str) -> str:
+    """The task's language: "python" or "javascript" (stacks.py)."""
+    return stacks.language(manifest(task_id)["stack"])
+
+
+def base_files(task_id: str) -> dict[str, str]:
+    """A JavaScript task's package.json and package-lock.json, which its sandbox base installs ({} for a
+    Python task, whose packages are the manifest's stack.install)."""
+    root = _dir(task_id) / "base"
+    return _read_tree(root) if root.is_dir() else {}
+
+
 def bug(task_id: str, bug_id: str) -> dict[str, Any]:
     found = next((b for b in manifest(task_id)["bugs"] if b["id"] == bug_id), None)
     if found is None:
@@ -162,34 +178,35 @@ def acceptance_tests(task_id: str) -> dict[str, str]:
     return {f"{ACCEPTANCE_DIR}/{k}": v for k, v in _read_tree(root).items()} if root.is_dir() else {}
 
 
-def is_test_file(path: str) -> bool:
-    """pytest's default test file names: test_*.py and *_test.py."""
-    name = path.rsplit("/", 1)[-1]
-    return name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py"))
+def is_test_file(path: str, lang: str | None = None) -> bool:
+    """A test file by its name: test_*.py and *_test.py (pytest), *.test.js and *.spec.js (JavaScript).
+    With no language, either kind counts."""
+    return stacks.is_test_file(path, lang)
 
 
-def module_of(path: str) -> str:
-    """tests/test_orders.py → tests.test_orders: how pytest's JUnit report names a test file."""
-    return (path[:-3] if path.endswith(".py") else path).replace("/", ".")
+def module_of(path: str, lang: str | None = None) -> str:
+    """How a JUnit report names a test file: tests/test_orders.py → tests.test_orders (pytest); a
+    JavaScript test file keeps its path."""
+    return stacks.module_of(path, lang)
 
 
 def official_tests(task_id: str) -> dict[str, dict[str, Any]]:
     """Every official test by name, with its module and whether it's hidden. Read from the test files
     themselves, so a test that never ran (because its module failed to import) still counts."""
+    lang = language(task_id)
     out: dict[str, dict[str, Any]] = {}
     for hidden, files in ((False, visible_tests(task_id)), (True, hidden_tests(task_id))):
         for path, text in sorted(files.items()):
-            if is_test_file(path):
-                for node in ast.walk(ast.parse(text)):
-                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
-                        out[node.name] = {"module": module_of(path), "hidden": hidden}
+            if is_test_file(path, lang):
+                for name in sorted(stacks.test_names(text, lang)):
+                    out[name] = {"module": module_of(path, lang), "hidden": hidden}
     return out
 
 
-def _results(cases: list[dict[str, Any]], tests: dict[str, dict[str, Any]]) -> dict[str, bool]:
+def _results(cases: list[dict[str, Any]], tests: dict[str, dict[str, Any]], lang: str) -> dict[str, bool]:
     seen: dict[str, bool] = {}
     for c in cases:
-        name = c["name"].split("[", 1)[0]                 # parametrised tests: every case must pass
+        name = stacks.case_name(c["name"], lang)       # parametrised tests: every case must pass
         o = tests.get(name)
         if o and (c["module"] == o["module"] or c["module"].startswith(o["module"] + ".")):
             seen[name] = seen.get(name, True) and bool(c["passed"])
@@ -200,19 +217,20 @@ def official_results(task_id: str, cases: list[dict[str, Any]], hidden_only: boo
     """Pass or fail for every official test, from a run's JUnit cases. Only cases from the official
     test modules count (a candidate's own test can't stand in for one by sharing its name), and an
     official test that didn't run (its module failed to import, the run timed out) counts as failed."""
-    return _results(cases, {n: o for n, o in official_tests(task_id).items() if o["hidden"] or not hidden_only})
+    return _results(cases, {n: o for n, o in official_tests(task_id).items() if o["hidden"] or not hidden_only},
+                    language(task_id))
 
 
 def acceptance_results(task_id: str, feature_id: str, cases: list[dict[str, Any]]) -> dict[str, bool]:
     """Pass or fail for each of a feature's acceptance tests (a test that didn't run counts as failed)."""
+    lang = language(task_id)
     modules: dict[str, str] = {}
     for path, text in acceptance_tests(task_id).items():
-        if is_test_file(path):
-            for node in ast.walk(ast.parse(text)):
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
-                    modules[node.name] = module_of(path)
+        if is_test_file(path, lang):
+            for name in stacks.test_names(text, lang):
+                modules[name] = module_of(path, lang)
     wanted = feature(task_id, feature_id)["acceptance_tests"]
-    return _results(cases, {name: {"module": modules.get(name, "")} for name in wanted})
+    return _results(cases, {name: {"module": modules.get(name, "")} for name in wanted}, lang)
 
 
 def assistant_policy(task_id: str) -> dict[str, Any]:
@@ -236,10 +254,11 @@ def apply_bugs(files: dict[str, str], bugs: list[dict[str, Any]]) -> dict[str, s
 
 
 def fingerprint(task_id: str) -> str:
-    """Changes whenever the manifest, the forged bugs, the code or any test changes (validation must then
-    be redone). The calibration isn't part of it."""
+    """Changes whenever the manifest, the forged bugs, the code, any test or a JavaScript task's locked
+    packages change (validation must then be redone). The calibration isn't part of it."""
     d = _dir(task_id)
     forged = {FORGE_FILE: (d / FORGE_FILE).read_text(encoding="utf-8")} if (d / FORGE_FILE).is_file() else {}
+    forged.update({f"base/{k}": v for k, v in base_files(task_id).items()})
     h = hashlib.sha256()
     for name, text in sorted({**{"manifest.json": (d / "manifest.json").read_text(encoding="utf-8")}, **forged,
                               **{f"repo/{k}": v for k, v in repo_files(task_id).items()},
@@ -403,7 +422,8 @@ def summary(task_id: str) -> dict[str, Any]:
         return {k: c.get(k) for k in ("attempts", "solved", "rate", "difficulty", "retired", "reason",
                                       "median_minutes")} if c else None
     return {"id": m["id"], "version": m["version"], "title": m["title"], "summary": m.get("summary"),
-            "stack": m["stack"], "levels": m.get("levels"), "fingerprint": fingerprint(task_id)[:12],
+            "stack": m["stack"], "stack_label": stacks.label(m["stack"]), "levels": m.get("levels"),
+            "fingerprint": fingerprint(task_id)[:12],
             "competencies": [{k: c[k] for k in ("id", "name", "weight")} for c in m["competencies"]],
             "slots": slots(task_id),
             "ladders": {"validated": len(ladders), "usable": len(usable)},
