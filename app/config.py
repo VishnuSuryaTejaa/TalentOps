@@ -65,6 +65,10 @@ class Settings(BaseSettings):
     ASSISTANT_MODEL: str = "openai/gpt-oss-120b"
     # Plans the Defend stage's questions about the candidate's own coding work (app/agents/probe_planner.py).
     PROBE_MODEL: str = "openai/gpt-oss-120b"
+    # Bug Forge (scripts/bug_forge.py): writes and reviews the tickets of new bugs, and proposes bugs when
+    # asked to. It runs offline, so it can afford the slower, more careful reasoning.
+    FORGE_MODEL: str = "openai/gpt-oss-120b"
+    FORGE_REASONING: str = "medium"
 
     # Coding workspace (app/workspace/runner.py): where candidates' code runs. "auto" uses Vercel Sandbox
     # when credentials are available and the local runner otherwise, but never the local runner in production.

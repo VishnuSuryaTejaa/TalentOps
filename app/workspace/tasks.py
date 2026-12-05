@@ -2,17 +2,26 @@
 
     manifest.json          stack, run commands, competencies with anchors, the bugs (Fix), the questions
                            about the code (Read) and the features (Build)
+    forge.json             more bugs, made by Bug Forge (scripts/bug_forge.py), merged into the manifest's
     assistant_policy.json  what the AI assistant may do in each stage
     repo/                  the clean project; every test passes
     tests/visible/         shipped to the candidate as tests/
     tests/hidden/          grading only, as tests_hidden/; never leaves the server
     tests/acceptance/      a feature's acceptance tests, as tests_acceptance/; grading only
+    validation.json        the validator's proof, tied to the task's fingerprint
+    calibration.json       real solve rates per bug, from graded interviews (forge.calibrate); not part of
+                           the fingerprint, so it can be refreshed without proving the task again
 
 A bug is a list of exact text edits ({file, find, replace}); each `find` must occur exactly once,
 so a bug always applies the same way. A feature has a reference solution (edits to the clean repo)
 and mutants: edits to the reference that each break one of the ticket's rules, planted to measure
 how strong the candidate's own tests are. Bugs and features may only be used in an interview once
 scripts/validate_task.py has proved them (validation.json, tied to the task's fingerprint).
+
+The Fix stage's tickets come from a ladder: one bug per ticket, at the difficulties of the base ladder
+(stages.fix.bugs). The validator proves the base ladder and others that mix in variants of the same
+difficulty, and each interview gets one of them (controller.tickets_for), so a leaked answer doesn't
+carry over to the next candidate.
 """
 from __future__ import annotations
 
@@ -29,7 +38,8 @@ ACCEPTANCE_DIR = "tests_acceptance"                   # a feature's acceptance t
 # What the candidate never sees of a bug: where it is and what we'll ask about it. Even the id and
 # the staff title name the cause ("Discount boundary"), so the candidate gets only the ticket text.
 SECRET_BUG_FIELDS = ("id", "title", "edits", "hidden_tests", "root_cause", "probes", "visible_fails", "category",
-                     "difficulty")
+                     "difficulty", "source", "operator", "estimate", "where")
+FORGE_FILE, CALIBRATION_FILE = "forge.json", "calibration.json"
 # Files a candidate could use to change how tests run or what they report; grading uses the official copies.
 PROTECTED_NAMES = ("conftest.py", "pyproject.toml", "pytest.ini", "setup.cfg", "tox.ini", "sitecustomize.py",
                    "usercustomize.py")
@@ -56,15 +66,30 @@ def task_ids() -> list[str]:
 
 
 @lru_cache(maxsize=16)
-def _manifest(task_id: str, mtime: float) -> dict[str, Any]:
+def _manifest(task_id: str, mtime: float, forge_mtime: float) -> dict[str, Any]:
     data = json.loads((_dir(task_id) / "manifest.json").read_text(encoding="utf-8"))
+    forged = forge_record(task_id)
+    if forged:
+        data["bugs"] = [*data.get("bugs", []), *({**b, "source": "forge"} for b in forged.get("bugs") or [])]
     check_manifest(data)
     return data
 
 
+def _mtime(path: Path) -> float:
+    return path.stat().st_mtime if path.is_file() else 0.0
+
+
 def manifest(task_id: str) -> dict[str, Any]:
-    path = _dir(task_id) / "manifest.json"
-    return json.loads(json.dumps(_manifest(task_id, path.stat().st_mtime)))     # a copy callers can change
+    """The task's manifest, with the bugs Bug Forge made (forge.json) after the hand-written ones."""
+    d = _dir(task_id)
+    data = _manifest(task_id, _mtime(d / "manifest.json"), _mtime(d / FORGE_FILE))
+    return json.loads(json.dumps(data))     # a copy callers can change
+
+
+def forge_record(task_id: str) -> dict[str, Any] | None:
+    """What Bug Forge wrote for this task: its bugs, and what it tried and threw away."""
+    path = _dir(task_id) / FORGE_FILE
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
 
 
 def check_manifest(m: dict[str, Any]) -> None:
@@ -211,10 +236,12 @@ def apply_bugs(files: dict[str, str], bugs: list[dict[str, Any]]) -> dict[str, s
 
 
 def fingerprint(task_id: str) -> str:
-    """Changes whenever the manifest, the code or any test changes (validation must then be redone)."""
+    """Changes whenever the manifest, the forged bugs, the code or any test changes (validation must then
+    be redone). The calibration isn't part of it."""
     d = _dir(task_id)
+    forged = {FORGE_FILE: (d / FORGE_FILE).read_text(encoding="utf-8")} if (d / FORGE_FILE).is_file() else {}
     h = hashlib.sha256()
-    for name, text in sorted({**{"manifest.json": (d / "manifest.json").read_text(encoding="utf-8")},
+    for name, text in sorted({**{"manifest.json": (d / "manifest.json").read_text(encoding="utf-8")}, **forged,
                               **{f"repo/{k}": v for k, v in repo_files(task_id).items()},
                               **visible_tests(task_id), **hidden_tests(task_id), **acceptance_tests(task_id)}.items()):
         h.update(name.encode() + b"\0" + text.encode() + b"\0")
@@ -232,12 +259,60 @@ def _proof(task_id: str) -> dict[str, Any] | None:
     return v if v and v.get("fingerprint") == fingerprint(task_id) and v.get("clean_ok") else None
 
 
-def validated_bugs(task_id: str) -> list[str]:
-    """Bugs proven by the validator for this exact version of the task."""
+def validated_ladders(task_id: str) -> list[list[str]]:
+    """The ladders (one bug per Fix ticket) the validator proved for this exact version of the task, the
+    base ladder first. A record from before ladders were proved has only the base one."""
     v = _proof(task_id)
     if not v:
         return []
-    return [b["id"] for b in v.get("bugs") or [] if b.get("ok")] if v.get("combined_ok") else []
+    if "ladders" not in v:
+        return [list(v.get("ladder") or [])] if v.get("combined_ok") else []
+    ok = {b["id"] for b in v.get("bugs") or [] if b.get("ok")}
+    return [list(x["bugs"]) for x in v["ladders"] if x.get("ok") and set(x["bugs"]) <= ok]
+
+
+def validated_bugs(task_id: str) -> list[str]:
+    """Bugs proven by the validator for this exact version of the task: each on its own and in a ladder."""
+    v = _proof(task_id)
+    if not v:
+        return []
+    in_ladders = {b for ladder in validated_ladders(task_id) for b in ladder}
+    return [b["id"] for b in v.get("bugs") or [] if b.get("ok") and b["id"] in in_ladders]
+
+
+@lru_cache(maxsize=16)
+def _calibration(task_id: str, mtime: float) -> dict[str, Any]:
+    path = _dir(task_id) / CALIBRATION_FILE
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def calibration(task_id: str) -> dict[str, Any]:
+    """Solve rates from graded interviews, per bug (forge.calibrate); {} until it has been run."""
+    return json.loads(json.dumps(_calibration(task_id, _mtime(_dir(task_id) / CALIBRATION_FILE))))
+
+
+def retired_bugs(task_id: str) -> set[str]:
+    """Bugs the calibration took out of use: far easier or harder than their ticket's place in the ladder."""
+    return {b for b, c in (calibration(task_id).get("bugs") or {}).items() if c.get("retired")}
+
+
+def level(task_id: str, bug_id: str) -> int:
+    """A bug's difficulty as interviews have shown it (the calibration), or as declared until then."""
+    c = (calibration(task_id).get("bugs") or {}).get(bug_id) or {}
+    return int(c.get("difficulty") or bug(task_id, bug_id)["difficulty"])
+
+
+def slots(task_id: str) -> list[int]:
+    """The difficulty of each Fix ticket, from the base ladder."""
+    m = manifest(task_id)
+    base = (m.get("stages") or {}).get("fix", {}).get("bugs") or [b["id"] for b in m["bugs"]]
+    return [int(bug(task_id, b)["difficulty"]) for b in base]
+
+
+def usable_ladders(task_id: str) -> list[list[str]]:
+    """The validated ladders an interview can get: those without a retired bug."""
+    retired = retired_bugs(task_id)
+    return [x for x in validated_ladders(task_id) if not set(x) & retired]
 
 
 def validated_features(task_id: str) -> list[str]:
@@ -313,14 +388,32 @@ def grading_files(task_id: str, candidate_files: dict[str, str], acceptance: boo
 
 
 def summary(task_id: str) -> dict[str, Any]:
-    """Staff-facing overview (includes difficulty, not root causes)."""
+    """Staff-facing overview (includes difficulty and where each bug came from, not root causes)."""
     m = manifest(task_id)
     proven = set(validated_bugs(task_id))
+    alone = {b["id"] for b in (_proof(task_id) or {}).get("bugs") or [] if b.get("ok")}   # proved on its own
     features = set(validated_features(task_id))
+    cal = calibration(task_id)
+    ladders = validated_ladders(task_id)
+    usable = usable_ladders(task_id)
+    base = (m.get("stages") or {}).get("fix", {}).get("bugs") or [b["id"] for b in m["bugs"]]
+
+    def solves(bug_id: str) -> dict[str, Any] | None:
+        c = (cal.get("bugs") or {}).get(bug_id)
+        return {k: c.get(k) for k in ("attempts", "solved", "rate", "difficulty", "retired", "reason",
+                                      "median_minutes")} if c else None
     return {"id": m["id"], "version": m["version"], "title": m["title"], "summary": m.get("summary"),
             "stack": m["stack"], "levels": m.get("levels"), "fingerprint": fingerprint(task_id)[:12],
             "competencies": [{k: c[k] for k in ("id", "name", "weight")} for c in m["competencies"]],
-            "bugs": [{"id": b["id"], "title": b["title"], "difficulty": b["difficulty"], "validated": b["id"] in proven}
+            "slots": slots(task_id),
+            "ladders": {"validated": len(ladders), "usable": len(usable)},
+            "calibrated_at": cal.get("computed_at"), "calibration_interviews": cal.get("interviews"),
+            "bugs": [{"id": b["id"], "title": b["title"], "ticket_title": b["ticket"]["title"],
+                      "difficulty": b["difficulty"], "validated": b["id"] in proven, "proved": b["id"] in alone,
+                      "source": b.get("source") or "manual", "base": b["id"] in base,
+                      "category": b.get("category"), "operator": b.get("operator"),
+                      "estimate": (b.get("estimate") or {}).get("level"),
+                      "in_ladders": sum(1 for x in ladders if b["id"] in x), "solves": solves(b["id"])}
                      for b in m["bugs"]],
             "features": [{"id": f["id"], "title": f.get("title") or f["ticket"]["title"], "mutants": len(f["mutants"]),
                           "validated": f["id"] in features} for f in m.get("features") or []],

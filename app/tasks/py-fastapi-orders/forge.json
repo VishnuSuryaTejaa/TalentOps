@@ -1,0 +1,389 @@
+{
+  "task": "py-fastapi-orders",
+  "bugs": [
+    {
+      "id": "forge-refunds-boundary-799372",
+      "title": "Refund boundary",
+      "difficulty": 2,
+      "category": "off_by_one",
+      "operator": "boundary",
+      "where": "shop/refunds.py:17 in refund(): > → >=",
+      "estimate": {
+        "level": 2,
+        "visible": false,
+        "far": false,
+        "failing": 1,
+        "reasons": [
+          "no visible test fails: they must reproduce it",
+          "1 test fail"
+        ]
+      },
+      "ticket": {
+        "title": "Full refund status unchanged",
+        "body": "I placed an order for a single item priced at ₹100.00 (total ₹118.00 after tax) and then submitted a full refund of ₹118.00 using idempotency key key-000002. I expected the order status to change to \"refunded\", but the API still returns the status as \"paid\" when I query GET /orders/{id}."
+      },
+      "edits": [
+        {
+          "file": "shop/refunds.py",
+          "find": "    if order[\"refunded\"] + amount > order[\"total\"]:\n",
+          "replace": "    if order[\"refunded\"] + amount >= order[\"total\"]:\n"
+        }
+      ],
+      "hidden_tests": [
+        "test_full_refund_marks_the_order_refunded"
+      ],
+      "visible_fails": false,
+      "root_cause": "The refund function now checks if order[\"refunded\"] + amount >= order[\"total\"] and treats that as an over‑refund, so a refund that exactly matches the total is rejected and the order never gets marked as refunded. The original code used >, which correctly allowed a full refund to be applied.",
+      "probes": [
+        "How did you trace the logic that prevented the order status from changing after a full refund?",
+        "What additional tests or verification steps did you perform to confirm that both partial and full refunds work correctly after your fix?"
+      ],
+      "forged_at": "2026-12-05T09:28:23.008664+00:00"
+    },
+    {
+      "id": "forge-refunds-missing-guard-ba40c9",
+      "title": "Missing idempotency check",
+      "difficulty": 3,
+      "category": "missing_check",
+      "operator": "missing_guard",
+      "where": "shop/refunds.py:12 in refund(): deletes the check “if idempotency_key in order[\"refunds\"]”",
+      "estimate": {
+        "level": 3,
+        "visible": false,
+        "far": true,
+        "failing": 1,
+        "reasons": [
+          "no visible test fails: they must reproduce it",
+          "the cause is something missing, far from the symptom",
+          "1 test fail"
+        ]
+      },
+      "ticket": {
+        "title": "Refunds not idempotent",
+        "body": "I refunded ₹50.00 on order #12345 using Idempotency-Key 'key-000003'. When I sent the same request again with the same key, the API reported a total refunded amount of ₹100.00 instead of the original ₹50.00. The first refund succeeded, but the retry doubled the refunded total."
+      },
+      "edits": [
+        {
+          "file": "shop/refunds.py",
+          "find": "    if idempotency_key in order[\"refunds\"]:            # a retry of the same request: same answer, no new refund\n        return order[\"refunds\"][idempotency_key]\n",
+          "replace": ""
+        }
+      ],
+      "hidden_tests": [
+        "test_refund_retries_are_idempotent"
+      ],
+      "visible_fails": false,
+      "root_cause": "The code that should guard against processing the same refund twice was removed. As a result, each call with an Idempotency-Key creates a new refund entry, allowing duplicate refunds and inflating the refunded_total.",
+      "probes": [
+        "How did you determine that the duplicate refund was caused by the missing idempotency-key check?",
+        "What steps did you take to verify that your fix restores correct idempotent behavior without affecting other refund scenarios?"
+      ],
+      "forged_at": "2026-12-05T09:28:23.008664+00:00",
+      "reticketed_at": "2026-12-05T10:04:29.583767+00:00"
+    },
+    {
+      "id": "forge-api-constant-c36d8d",
+      "title": "Allowed empty order",
+      "difficulty": 2,
+      "category": "wrong_constant",
+      "operator": "constant",
+      "where": "shop/api.py:24: 1 → 0",
+      "estimate": {
+        "level": 2,
+        "visible": false,
+        "far": false,
+        "failing": 1,
+        "reasons": [
+          "no visible test fails: they must reproduce it",
+          "1 test fail"
+        ]
+      },
+      "ticket": {
+        "title": "Empty order accepted",
+        "body": "A customer tried to place an order with no line items by sending a POST request to /orders with the payload {\"items\": []}. The API should reject this request with a 422 Unprocessable Entity because an order must contain at least one item. Instead, the service responded with 201 Created, indicating the empty order was accepted. This allows orders that have no products, which is not allowed by the business rules."
+      },
+      "edits": [
+        {
+          "file": "shop/api.py",
+          "find": "    items: list[Item] = Field(min_length=1, max_length=50)\n",
+          "replace": "    items: list[Item] = Field(min_length=0, max_length=50)\n"
+        }
+      ],
+      "hidden_tests": [
+        "test_invalid_orders_are_rejected"
+      ],
+      "visible_fails": false,
+      "root_cause": "In the request model the items field was changed from Field(min_length=1, max_length=50) to Field(min_length=0, max_length=50). This bug removes the lower bound validation, so an empty list of items passes validation and the order is created, whereas the original code correctly required at least one item.",
+      "probes": [
+        "How did you determine that the validation rule for the items list was not being enforced?",
+        "After fixing the min_length, what tests or manual checks would you run to ensure that empty orders are rejected and that normal orders still work correctly?"
+      ],
+      "forged_at": "2026-12-05T09:28:23.008664+00:00"
+    },
+    {
+      "id": "forge-api-constant-e3e49e",
+      "title": "Incorrect decimal_places",
+      "difficulty": 2,
+      "category": "wrong_constant",
+      "operator": "constant",
+      "where": "shop/api.py:18: 2 → 1",
+      "estimate": {
+        "level": 2,
+        "visible": false,
+        "far": false,
+        "failing": 2,
+        "reasons": [
+          "no visible test fails: they must reproduce it",
+          "2 tests fail"
+        ]
+      },
+      "ticket": {
+        "title": "Order creation returns 422 instead of 201 for valid orders",
+        "body": "When I POST /orders with a single item priced at ₹10.25 (quantity 1) in INR, I expect a 201 Created response and the invoice to show tax of ₹1.85 and total of ₹12.10. Instead the API returns HTTP 422 Unprocessable Entity and no order is created."
+      },
+      "edits": [
+        {
+          "file": "shop/api.py",
+          "find": "    unit_price: Decimal = Field(gt=0, max_digits=12, decimal_places=2)\n",
+          "replace": "    unit_price: Decimal = Field(gt=0, max_digits=12, decimal_places=1)\n"
+        }
+      ],
+      "hidden_tests": [
+        "test_below_the_threshold_gets_no_discount",
+        "test_tax_rounds_half_up_in_rupees"
+      ],
+      "visible_fails": false,
+      "root_cause": "The Pydantic field for unit_price was changed from decimal_places=2 to decimal_places=1, so any price with two fractional digits (e.g., 10.25) fails validation and the request returns 422. The original code allowed two decimal places, matching the currency's minor unit and letting the order be created.",
+      "probes": [
+        "How did you discover that the request was being rejected by validation rather than business logic?",
+        "After fixing the field, what tests or manual checks did you run to ensure the change didn’t affect discount calculations, tax rounding, or other endpoints?"
+      ],
+      "forged_at": "2026-12-05T09:28:23.008664+00:00",
+      "reticketed_at": "2026-12-05T10:13:35.839890+00:00"
+    },
+    {
+      "id": "forge-money-constant-b7fddd",
+      "title": "Incorrect JPY decimal setting",
+      "difficulty": 2,
+      "category": "wrong_constant",
+      "operator": "constant",
+      "where": "shop/money.py:4: 0 → 1",
+      "estimate": {
+        "level": 2,
+        "visible": false,
+        "far": false,
+        "failing": 2,
+        "reasons": [
+          "no visible test fails: they must reproduce it",
+          "2 tests fail"
+        ]
+      },
+      "ticket": {
+        "title": "Yen amounts include unexpected decimal places",
+        "body": "I placed an order in JPY for 4 items priced at ¥250 each. The response shows a discount of ¥100.0, tax of ¥162.0 and total of ¥1062.0, but the invoice should display whole‑number values (¥100, ¥162, ¥1062) with no decimal part."
+      },
+      "edits": [
+        {
+          "file": "shop/money.py",
+          "find": "CURRENCY_DECIMALS = {\"INR\": 2, \"USD\": 2, \"EUR\": 2, \"JPY\": 0}\n",
+          "replace": "CURRENCY_DECIMALS = {\"INR\": 2, \"USD\": 2, \"EUR\": 2, \"JPY\": 1}\n"
+        }
+      ],
+      "hidden_tests": [
+        "test_discount_in_yen_at_the_threshold",
+        "test_tax_rounds_half_up_in_yen"
+      ],
+      "visible_fails": false,
+      "root_cause": "The currency configuration mistakenly defines JPY with 1 decimal place instead of 0 (CURRENCY_DECIMALS['JPY']=1). This causes all monetary calculations for yen to be rounded to one decimal, producing values like 100.0 or 22.5 instead of the correct integer amounts.",
+      "probes": [
+        "How did you identify that the rounding issue was specific to JPY and not other currencies?",
+        "What steps did you take to verify that correcting the JPY decimal setting fixes the failing cases without affecting existing behavior for INR, USD, and EUR?"
+      ],
+      "forged_at": "2026-12-05T09:28:23.008664+00:00",
+      "reticketed_at": "2026-12-05T10:04:29.583767+00:00"
+    },
+    {
+      "id": "forge-pricing-dropped-term-69f912",
+      "title": "Missing discount subtraction",
+      "difficulty": 1,
+      "category": "wrong_formula",
+      "operator": "dropped_term",
+      "where": "shop/pricing.py:17 in price_order(): drops “- discount”",
+      "estimate": {
+        "level": 1,
+        "visible": true,
+        "far": false,
+        "failing": 3,
+        "reasons": [
+          "a visible test already fails",
+          "3 tests fail, so it shows everywhere"
+        ]
+      },
+      "ticket": {
+        "title": "Discount not applied",
+        "body": "A customer placed an order for a single item priced at ₹1,000.00 via POST /orders. The invoice should have shown a 10% bulk discount of ₹100.00, tax of ₹162.00 and a total of ₹1,062.00, but the response returned a total of ₹1,162.00 while the discount and tax lines were correct. The request succeeded with HTTP 201 but the total amount is too high."
+      },
+      "edits": [
+        {
+          "file": "shop/pricing.py",
+          "find": "    return {\"subtotal\": subtotal, \"discount\": discount, \"tax\": tax, \"total\": subtotal - discount + tax}\n",
+          "replace": "    return {\"subtotal\": subtotal, \"discount\": discount, \"tax\": tax, \"total\": subtotal + tax}\n"
+        }
+      ],
+      "hidden_tests": [
+        "test_discount_applies_at_exactly_the_threshold",
+        "test_discount_in_yen_at_the_threshold"
+      ],
+      "visible_fails": true,
+      "root_cause": "price_order builds the total as subtotal + tax, forgetting to subtract the discount; the correct code used subtotal - discount + tax.",
+      "probes": [
+        "What steps did you take to locate the source of the incorrect total value?",
+        "After fixing the calculation, how did you verify that other pricing scenarios (different currencies, thresholds, and refunds) still work correctly?"
+      ],
+      "forged_at": "2026-12-05T09:28:23.008664+00:00"
+    },
+    {
+      "id": "forge-pricing-dropped-term-d9623e",
+      "title": "Tax calculated before discount",
+      "difficulty": 1,
+      "category": "wrong_formula",
+      "operator": "dropped_term",
+      "where": "shop/pricing.py:16 in price_order(): drops “- discount”",
+      "estimate": {
+        "level": 1,
+        "visible": true,
+        "far": false,
+        "failing": 3,
+        "reasons": [
+          "a visible test already fails",
+          "3 tests fail, so it shows everywhere"
+        ]
+      },
+      "ticket": {
+        "title": "Order total higher than expected when discount applies",
+        "body": "When I create an order that qualifies for the bulk discount, the discount is shown correctly but the tax and total are too high. For example, using POST /orders with one item priced at ₹1,000.00 (quantity 1) returns a discount of ₹100.00, tax of ₹180.00 and total of ₹1,080.00, while I expect tax of ₹162.00 and total of ₹1,062.00. The same issue occurs for a JPY order of ¥250 × 4, where the response shows tax ¥180 and total ¥1,080 instead of tax ¥162 and total ¥1,062."
+      },
+      "edits": [
+        {
+          "file": "shop/pricing.py",
+          "find": "    tax = round_money((subtotal - discount) * TAX_RATE, currency)\n",
+          "replace": "    tax = round_money(subtotal * TAX_RATE, currency)\n"
+        }
+      ],
+      "hidden_tests": [
+        "test_discount_applies_at_exactly_the_threshold",
+        "test_discount_in_yen_at_the_threshold"
+      ],
+      "visible_fails": true,
+      "root_cause": "In shop/pricing.py the tax calculation was changed from using the discounted amount (subtotal - discount) to using the full subtotal: the line was altered from `tax = round_money((subtotal - discount) * TAX_RATE, currency)` to `tax = round_money(subtotal * TAX_RATE, currency)`. This makes tax be computed on the pre‑discount amount, inflating the tax and total values.",
+      "probes": [
+        "What steps did you take to pinpoint that the tax was being calculated on the wrong amount?",
+        "After fixing the tax formula, how did you confirm that the change didn’t introduce regressions in other pricing scenarios (e.g., orders without discounts, different currencies, or edge‑case amounts)?"
+      ],
+      "forged_at": "2026-12-05T09:28:23.008664+00:00",
+      "reticketed_at": "2026-12-05T10:13:35.839890+00:00"
+    },
+    {
+      "id": "forge-api-constant-83b739",
+      "title": "Decimal places validation",
+      "difficulty": 2,
+      "category": "wrong_constant",
+      "operator": "constant",
+      "where": "shop/api.py:28: 2 → 1",
+      "estimate": {
+        "level": 2,
+        "visible": false,
+        "far": false,
+        "failing": 2,
+        "reasons": [
+          "no visible test fails: they must reproduce it",
+          "2 tests fail"
+        ]
+      },
+      "ticket": {
+        "title": "Refund exceeding order total returns 422 error",
+        "body": "I placed an order for a single item priced at ₹100.00 (total ₹118.00 after tax). After refunding ₹100.00, I tried to refund an additional ₹18.01, which exceeds the remaining amount of ₹18.00. I expected a 409 Conflict response, but the API returned a 422 Unprocessable Entity error. In a similar scenario, after refunding ₹50.00 from another ₹118.00 order, attempting to refund ₹68.01 (remaining ₹68.00) also gave a 422 error instead of the expected 409 Conflict."
+      },
+      "edits": [
+        {
+          "file": "shop/api.py",
+          "find": "    amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)\n",
+          "replace": "    amount: Decimal = Field(gt=0, max_digits=12, decimal_places=1)\n"
+        }
+      ],
+      "hidden_tests": [
+        "test_refund_cannot_exceed_the_total",
+        "test_refund_retries_are_idempotent"
+      ],
+      "visible_fails": false,
+      "root_cause": "The refund request model’s amount field was changed from `Field(gt=0, max_digits=12, decimal_places=2)` to `decimal_places=1`. This restricts incoming amounts to a single fractional digit, so valid two‑decimal refunds like \"18.01\" or \"68.01\" fail Pydantic validation and return a 422 error before the business‑logic check that would produce a 409 Conflict. The original code accepted two decimal places, allowing the refund‑exceeds‑total logic to run correctly.",
+      "probes": [
+        "How did you discover that the 422 response was coming from request validation rather than the refund‑exceeds‑total check?",
+        "After fixing the decimal_places, what tests or manual checks would you run to ensure the change doesn’t break other parts of the API (e.g., order creation, other numeric fields)?"
+      ],
+      "forged_at": "2026-12-05T09:40:08.250753+00:00",
+      "reticketed_at": "2026-12-05T10:15:40.449124+00:00"
+    },
+    {
+      "id": "forge-pricing-dropped-call-d1984a",
+      "title": "String discount rate",
+      "difficulty": 1,
+      "category": "missing_conversion",
+      "operator": "dropped_call",
+      "where": "shop/pricing.py:7: drops the call to Decimal()",
+      "estimate": {
+        "level": 1,
+        "visible": true,
+        "far": false,
+        "failing": 3,
+        "reasons": [
+          "a visible test already fails",
+          "3 tests fail, so it shows everywhere"
+        ]
+      },
+      "ticket": {
+        "title": "Bulk discount not applied at threshold",
+        "body": "I placed an order of 1 item priced at ₹1,000.00 (quantity 1) expecting a 10 % bulk discount of ₹100.00, tax of ₹162.00 and a total of ₹1,062.00, but the request returned a server error (HTTP 500). The same happened when I ordered four items at ¥250 each (total ¥1,000) expecting a ¥100 discount, ¥162 tax and ¥1,062 total, yet the API also responded with an internal error. No discount or tax details are returned in the response."
+      },
+      "edits": [
+        {
+          "file": "shop/pricing.py",
+          "find": "BULK_DISCOUNT_RATE = Decimal(\"0.10\")\n",
+          "replace": "BULK_DISCOUNT_RATE = \"0.10\"\n"
+        }
+      ],
+      "hidden_tests": [
+        "test_discount_applies_at_exactly_the_threshold",
+        "test_discount_in_yen_at_the_threshold"
+      ],
+      "visible_fails": true,
+      "root_cause": "The constant BULK_DISCOUNT_RATE is defined as a plain string ('0.10') instead of a Decimal. When the pricing logic multiplies the order subtotal (a Decimal) by this string, Python raises a TypeError, preventing discount, tax, and total calculations.",
+      "probes": [
+        "How did you locate the source of the TypeError that occurs during discount calculation?",
+        "What verification steps did you perform to ensure bulk discounts now work correctly for all supported currencies and that other price components remain accurate?"
+      ],
+      "forged_at": "2026-12-05T09:40:08.250753+00:00",
+      "reticketed_at": "2026-12-05T09:50:58.450397+00:00"
+    }
+  ],
+  "updated_at": "2026-12-05T10:15:40.449124+00:00",
+  "model": "openai/gpt-oss-120b",
+  "last_run": {
+    "at": "2026-12-05T09:40:08.250753+00:00",
+    "candidates": 115,
+    "added": 2,
+    "set_aside": {
+      "no hidden test fails": 57,
+      "too broad: N hidden tests fail": 19,
+      "the tests hang": 12,
+      "with it in the code, the order-cancellation feature can't pass its checks": 6,
+      "it changes a line another bug changes": 6,
+      "N bugs already sit in refund()": 4,
+      "the order-cancellation feature can't be built with it in the code": 3,
+      "N bugs already sit in price_order()": 3,
+      "the same code as rounding-half-up": 1,
+      "the same code as bulk-discount-threshold": 1,
+      "the same code as refund-summary-cache": 1
+    }
+  }
+}

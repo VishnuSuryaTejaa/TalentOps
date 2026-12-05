@@ -1,7 +1,9 @@
 """Coding tasks for staff: what each task contains, and a practice run of it as a candidate would see it.
 
-  GET    /api/tasks                        the task bank (bugs with their difficulty; never root causes)
-  POST   /api/tasks/{task_id}/practice     open (or reopen) my practice workspace for a task {ai_policy}
+  GET    /api/tasks                        the task bank (bugs with their difficulty, where they came from and
+                                           how they've played; never root causes)
+  POST   /api/tasks/{task_id}/practice     open (or reopen) my practice workspace for a task {ai_policy}; each
+                                           fresh run draws one of the task's ladders at random
   GET    /api/practice/{pid}[/files|/file] the workspace, as in an interview
   PUT    /api/practice/{pid}/file          save a file
   DELETE /api/practice/{pid}/file          delete a file
@@ -18,6 +20,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import secrets
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -80,9 +83,7 @@ async def _do(pid: str, user: dict[str, Any], op: str, **args: Any) -> dict[str,
 async def list_tasks(user: dict = Depends(STAFF)) -> dict[str, Any]:
     out = []
     for task_id in tasks.task_ids():
-        summary = tasks.summary(task_id)
-        summary["tickets"] = [tasks.ticket(task_id, b["id"])["title"] for b in summary["bugs"]]
-        out.append(summary)
+        out.append(tasks.summary(task_id))
     return {"tasks": out, "runner": runner_kind()}
 
 
@@ -107,7 +108,7 @@ async def open_practice(task_id: str, body: PracticeIn | None = None, user: dict
     flow = stages.begin(stages.build(PRACTICE_TEMPLATES[want], ai_policy=body.ai_policy if body else None),
                         dt.datetime.now(dt.timezone.utc))
     try:
-        fix = await controller.open_fix(pid, task_id, flow, prefix="pr")
+        fix = await controller.open_fix(pid, task_id, flow, prefix="pr", seed=secrets.token_hex(4))   # a ladder at random
     except controller.FixError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.message)
     except (SandboxError, tasks.TaskError) as exc:

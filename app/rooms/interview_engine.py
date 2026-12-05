@@ -826,7 +826,7 @@ async def _enter_read(row: dict[str, Any], meta: dict[str, Any], session: dict[s
     task_id = meta.get("task_id") or (stages.TEMPLATES.get(flow["template"]) or {}).get("task") or "py-fastapi-orders"
     try:
         questions = tasks.read_questions(task_id)[:max(1, int(stage.get("questions") or 2))]
-        bugs = [t["bug"] for t in controller.planned_tickets(task_id, flow)]
+        bugs = [t["bug"] for t in controller.planned_tickets(task_id, flow, str(row["room_id"]))]   # this interview's ladder
         tasks.workspace_files(task_id, bugs)               # the code exists and its bugs are proven
     except (tasks.TaskError, controller.FixError, OSError, KeyError, ValueError) as exc:
         message = getattr(exc, "message", None) or str(exc)

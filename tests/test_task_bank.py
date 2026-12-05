@@ -38,10 +38,14 @@ def test_bug_edits_must_match_exactly_once():
         tasks.apply_bugs(repo, [{"id": "x", "edits": [{"file": "shop/money.py", "find": "ROUND_HALF_UP", "replace": "y"}]}])
 
 
+BASE = ["bulk-discount-threshold", "rounding-half-up", "refund-summary-cache"]     # the hand-written ladder
+
+
 def test_only_bugs_validated_for_this_version_can_be_used(monkeypatch):
-    assert tasks.validated_bugs(TASK) == ["bulk-discount-threshold", "rounding-half-up", "refund-summary-cache"]
+    proved = tasks.validated_bugs(TASK)
+    assert proved[:3] == BASE and all(tasks.bug(TASK, b)["source"] == "forge" for b in proved[3:])   # forged ones after
     monkeypatch.setattr(tasks, "fingerprint", lambda task_id: "changed-since-validation")
-    assert tasks.validated_bugs(TASK) == []
+    assert tasks.validated_bugs(TASK) == [] and tasks.validated_ladders(TASK) == []
     with pytest.raises(tasks.TaskError, match="haven't been validated"):
         tasks.workspace_files(TASK, ["rounding-half-up"])
 
@@ -49,15 +53,20 @@ def test_only_bugs_validated_for_this_version_can_be_used(monkeypatch):
 def test_the_shipped_task_validates_and_its_record_is_current():
     report = validation.validate(TASK)
     assert report["ok"] and report["tests"] == {"visible": 4, "hidden": 10, "acceptance": 5}
-    assert {b["id"]: len(b["hidden_failing"]) for b in report["bugs"]} == {
+    assert {b["id"]: len(b["hidden_failing"]) for b in report["bugs"] if b["id"] in BASE} == {
         "bulk-discount-threshold": 2, "rounding-half-up": 2, "refund-summary-cache": 2}
-    assert tasks.validation(TASK)["fingerprint"] == tasks.fingerprint(TASK)       # validation.json is up to date
+    assert report["ladders"][0] == {**report["ladders"][0], "bugs": BASE, "ok": True}   # the base ladder first
+    assert len(report["ladders"]) > 1                                                 # and forged variants
+    record = tasks.validation(TASK)
+    assert record["fingerprint"] == tasks.fingerprint(TASK)                           # validation.json is up to date
+    assert [x["bugs"] for x in record["ladders"]] == [x["bugs"] for x in report["ladders"]]
 
 
 @pytest.fixture
 def scratch_task(tmp_path, monkeypatch):
-    """A copy of the task whose manifest a test can change."""
-    shutil.copytree(tasks.TASKS_DIR / TASK, tmp_path / TASK)
+    """A copy of the task (without the forged bugs) whose manifest a test can change."""
+    shutil.copytree(tasks.TASKS_DIR / TASK, tmp_path / TASK,
+                    ignore=shutil.ignore_patterns(tasks.FORGE_FILE, tasks.CALIBRATION_FILE))
     monkeypatch.setattr(tasks, "TASKS_DIR", tmp_path)
     path = tmp_path / TASK / "manifest.json"
 

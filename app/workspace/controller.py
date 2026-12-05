@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
+import hashlib
 import secrets
 import time
 from typing import Any
@@ -102,22 +103,33 @@ def accepts_events(flow: dict[str, Any] | None, now: dt.datetime | None = None) 
     return end is None or ((now or _now()) - end).total_seconds() <= EVENTS_GRACE_SEC
 
 
-def tickets_for(task_id: str, stage: dict[str, Any]) -> list[dict[str, str]]:
-    """The ladder's first validated bugs, one per work item of the stage."""
-    m = tasks.manifest(task_id)
-    ladder = (m.get("stages") or {}).get("fix", {}).get("bugs") or [b["id"] for b in m["bugs"]]
-    proven = set(tasks.validated_bugs(task_id))
-    bugs = [b for b in ladder if b in proven]
-    if len(bugs) < len(stage["items"]):
+def choose_ladder(task_id: str, seed: str, n: int) -> list[str]:
+    """One of the task's usable ladders (validated, no retired bug), picked by the seed (the room), so each
+    interview gets its own and a leaked answer doesn't carry over to the next candidate. Ladders whose bugs
+    still play at their tickets' difficulties come first (tasks.usable_ladders)."""
+    ladders = [x for x in tasks.usable_ladders(task_id) if len(x) >= n]
+    if not ladders:
         raise FixError(503, "This coding task doesn't have enough validated bugs for the stage.")
-    return [{"item": item["id"], "bug": b} for item, b in zip(stage["items"], bugs)]
+    want = tasks.slots(task_id)[:n]
+    fitting = [x for x in ladders if [tasks.level(task_id, b) for b in x[:n]] == want] or ladders
+    return fitting[int(hashlib.sha256(f"{task_id}:{seed}".encode()).hexdigest(), 16) % len(fitting)][:n]
 
 
-def planned_tickets(task_id: str, flow: dict[str, Any]) -> list[dict[str, str]]:
+def tickets_for(task_id: str, stage: dict[str, Any], seed: str = "") -> list[dict[str, str]]:
+    """One bug per work item of the stage, from the ladder chosen for this interview. The choice is kept in
+    the stage, so the Read stage and the Fix stage agree; it's made again only if the task changed since
+    and the kept ladder is no longer validated."""
+    kept = stage.get("ladder") or []
+    if len(kept) < len(stage["items"]) or not set(kept) <= set(tasks.validated_bugs(task_id)):
+        stage["ladder"] = choose_ladder(task_id, seed, len(stage["items"]))
+    return [{"item": item["id"], "bug": b} for item, b in zip(stage["items"], stage["ladder"])]
+
+
+def planned_tickets(task_id: str, flow: dict[str, Any], seed: str = "") -> list[dict[str, str]]:
     """The bug tickets the workspace holds: the Fix stage's, unless that stage already ended without one
     (a workspace that couldn't open in Fix and opens at Build has no bugs)."""
     stage = fix_stage(flow)
-    return tickets_for(task_id, stage) if stage and stage["status"] in ("pending", "active") else []
+    return tickets_for(task_id, stage, seed) if stage and stage["status"] in ("pending", "active") else []
 
 
 def feature_for(task_id: str) -> str:
@@ -150,12 +162,14 @@ def sync_work(fix: dict[str, Any], flow: dict[str, Any]) -> bool:
     return True
 
 
-async def open_fix(name: str, task_id: str, flow: dict[str, Any], *, prefix: str = "iv", runner: Any = None) -> dict[str, Any]:
-    """Open the workspace when the first coding stage starts. It lasts through every coding stage that follows."""
+async def open_fix(name: str, task_id: str, flow: dict[str, Any], *, prefix: str = "iv", runner: Any = None,
+                   seed: str | None = None) -> dict[str, Any]:
+    """Open the workspace when the first coding stage starts. It lasts through every coding stage that follows.
+    `seed` picks the interview's ladder of bugs (the room id, by default `name`)."""
     stage = stages.current(flow)
     if not stage or stage["type"] not in WORK_TYPES:
         raise FixError(409, "The coding stage isn't running.")
-    tickets = planned_tickets(task_id, flow)
+    tickets = planned_tickets(task_id, flow, seed or name)
     if stage["type"] == "build":
         feature_for(task_id)                              # before a box is made for nothing
     left = stages.time_left(flow, _now()) or stage["budget_s"]
@@ -269,7 +283,7 @@ async def submit(fix: dict[str, Any], flow: dict[str, Any], runner: Any = None) 
                                   runner=runner)
     passed = tasks.official_results(task_id, out["cases"], hidden_only=True)
     ticket_tests = set(bug["hidden_tests"])
-    every_bug_test = {t for b in tasks.manifest(task_id)["bugs"] for t in b["hidden_tests"]}
+    every_bug_test = _workspace_bug_tests(fix)
     broken = sorted(name for name, ok in passed.items() if not ok and name not in every_bug_test)
     bug_fixed = out["started"] and bool(out["cases"]) and all(passed.get(t) for t in ticket_tests)
     fixed = bug_fixed and not broken
@@ -290,8 +304,11 @@ async def submit(fix: dict[str, Any], flow: dict[str, Any], runner: Any = None) 
     return {"fixed": fixed, "ticket": n, "item": item["id"], "message": message}
 
 
-def _every_bug_test(task_id: str) -> set[str]:
-    return {t for b in tasks.manifest(task_id)["bugs"] for t in b["hidden_tests"]}
+def _workspace_bug_tests(fix: dict[str, Any]) -> set[str]:
+    """The hidden tests this workspace's bugs break. Only these may fail without counting as something the
+    candidate broke: another bug of the task may claim a test that, here, guards against regressions."""
+    return {t for b in (fix.get("workspace") or {}).get("bugs") or [t["bug"] for t in fix.get("tickets") or []]
+            for t in tasks.bug(fix["task_id"], b)["hidden_tests"]}
 
 
 async def submit_feature(fix: dict[str, Any], flow: dict[str, Any], runner: Any = None) -> dict[str, Any]:
@@ -312,7 +329,7 @@ async def submit_feature(fix: dict[str, Any], flow: dict[str, Any], runner: Any 
                                   name=f"chk-{box}-{secrets.token_hex(3)}", runner=runner)
     checks = tasks.acceptance_results(task_id, f["id"], out["cases"])
     hidden = tasks.official_results(task_id, out["cases"], hidden_only=True)
-    every_bug_test = _every_bug_test(task_id)
+    every_bug_test = _workspace_bug_tests(fix)
     broken = sorted(name for name, ok in hidden.items() if not ok and name not in every_bug_test)
     passing = sum(1 for ok in checks.values() if ok)
     built = bool(out["started"] and out["cases"] and checks and all(checks.values()))

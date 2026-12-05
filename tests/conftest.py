@@ -35,3 +35,21 @@ def offline_storage(tmp_path, monkeypatch):
     yield
     doc_store._backend = None
     db._in_memory.clear()
+
+
+@pytest.fixture(autouse=True)
+def base_ladder(request, monkeypatch):
+    """Interviews draw one of a task's ladders of bugs; most tests expect the base ladder (the hand-written
+    bugs, in order), so they get it. Tests marked `ladders` see the real draw."""
+    if request.node.get_closest_marker("ladders"):
+        return
+    from app.workspace import controller, tasks
+
+    def base(task_id: str, seed: str, n: int) -> list[str]:
+        m = tasks.manifest(task_id)
+        return ((m.get("stages") or {}).get("fix", {}).get("bugs") or [b["id"] for b in m["bugs"]])[:n]
+    monkeypatch.setattr(controller, "choose_ladder", base)
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "ladders: the test sees the real draw of a task's ladders of bugs")

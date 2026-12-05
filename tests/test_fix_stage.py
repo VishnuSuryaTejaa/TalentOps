@@ -205,7 +205,12 @@ def _login(client, email):
 def test_staff_can_practise_a_task_through_its_ticket_ladder(client):
     manager, recruiter = _login(client, "manager@talentops.local"), _login(client, "recruiter@talentops.local")
     listing = client.get("/api/tasks", headers=manager).json()
-    assert listing["runner"] == "local" and listing["tasks"][0]["tickets"][0] == "Bulk discount missing at exactly ₹1,000"
+    task = listing["tasks"][0]
+    assert listing["runner"] == "local" and task["slots"] == [1, 2, 3] and "tickets" not in task
+    first = task["bugs"][0]
+    assert first["ticket_title"] == "Bulk discount missing at exactly ₹1,000" and first["base"] and first["validated"]
+    assert "root_cause" not in first and "edits" not in first                         # staff never see the answers
+    assert task["ladders"]["usable"] >= 1 and task["ladders"]["validated"] >= task["ladders"]["usable"]
 
     opened = client.post("/api/tasks/py-fastapi-orders/practice", headers=manager).json()
     pid = opened["id"]

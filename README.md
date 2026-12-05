@@ -145,11 +145,16 @@ The coding stages give the candidate a real codebase: to read (Read), with bugs 
 | `tests/hidden/` | Grading tests | Server only |
 | `tests/acceptance/` | Each feature's acceptance tests | Server only |
 | `assistant_policy.json` | What the AI assistant may do in each stage | Server only |
+| `forge.json` | Bugs made by Bug Forge, in the same shape as the hand-written ones, plus what its last run set aside and why | Server only |
+| `validation.json` | The validator's proof: each bug, each ladder of bugs, each feature, tied to the task's fingerprint | Server only |
+| `calibration.json` | Solve rates per bug from graded interviews, the difficulty they point to, and the bugs retired | Server only |
 
 The first task, `py-fastapi-orders`, is a small FastAPI orders service with three bugs of rising difficulty:
 1. A discount boundary that a visible test already shows.
 2. A rounding mode that no visible test catches, so the candidate must reproduce it themselves.
 3. A stale cache after refunds: the symptom shows in one endpoint, but the cause is in another file.
+
+Bug Forge (below) has added 9 more bugs, so the three tickets have 4, 5 and 2 variants, and the validator has proved 12 ladders from them.
 
 It also has three Read questions and one feature, order cancellation, with 5 acceptance tests and 5 mutants. A mutant is a planted mistake in the reference solution, such as cancelling twice refunding twice; the candidate's tests should catch it.
 
@@ -157,7 +162,7 @@ A bug is used in interviews only after the validator has proved it. The validato
 - the clean project passes every test and starts;
 - each bug breaks exactly the hidden tests it declares;
 - the visible tests behave as the ticket says;
-- all bugs apply together, and each can be fixed on its own.
+- each ladder's bugs apply together, and each can be fixed on its own. A ladder is one bug per Fix ticket, at that ticket's difficulty, with no hidden test shared between its bugs. The base ladder is the hand-written one; the validator proves up to 12 ladders in all.
 
 A feature is used only after the validator has proved that:
 - the clean project fails at least one acceptance test, so there is something to build;
@@ -169,7 +174,36 @@ A feature is used only after the validator has proved that:
 python scripts/validate_task.py py-fastapi-orders     # writes validation.json, tied to the task's fingerprint
 ```
 
-Changing the code, the tests or the manifest invalidates the proof until the task is validated again.
+Changing the code, the tests, the manifest or the forged bugs invalidates the proof until the task is validated again.
+
+**Bug Forge** (`scripts/bug_forge.py`, `app/workspace/forge.py`) makes more bugs for a task, so each interview gets its own set and a leaked answer doesn't help the next candidate:
+1. **Generate:** every mutation of the project's code (not its tests), from its syntax tree:
+   - a flipped boundary (`>=` → `>`), a wrong comparison or operator, a changed constant;
+   - a dropped term, call, statement or check;
+   - swapped arguments or branches, a swapped rounding mode, a missing `await`, a timezone-naive date.
+
+   With `--propose N`, the AI also proposes bugs. Each is screened before it runs: one to three exact edits to the code, at most three changed lines, no new imports, and nothing that reaches for files, processes or the network.
+2. **Keep:** each candidate runs the task's tests in a temporary folder with the local runner. It's kept when:
+   - the app starts, 1 to 3 hidden tests fail and at most 2 visible ones;
+   - it isn't the same code as a bug the task already has, and doesn't change a line another bug changes;
+   - at most 3 bugs sit in one function;
+   - the feature can still be built on top of it.
+
+   The narrowest symptoms and the most realistic slips come first.
+3. **Ticket:** the AI writes the customer-style ticket from what a customer would see: the failing checks (each with the assert it stops at), the helpers they call and the project's README. It never sees the bug, so it can't give the cause away. A second call writes the hiring team's notes from the bug: the root cause and the Defend questions.
+   - A ticket that names a file, a function, a code operator or an error type is sent back.
+   - So is one that a second reading finds wrong: a claim the checks don't show, a wrong amount, a hint at the cause (an error message's wording, or a rule about which inputs fail). A root cause the wrong way round sends the notes back.
+   - After three rounds the bug is dropped.
+4. **Estimate:** a first difficulty. It's one step harder when no visible test shows the bug, one more when the cause is something missing (far from the symptom), and one easier when three or more tests fail.
+5. **Prove:** the new bugs go into `forge.json`, and the validator proves the task again, ladders included.
+
+Each interview draws one usable ladder, picked by its room, and keeps it from Read to Fix. Staff practice runs draw at random. Review `forge.json` before committing it: once validated, its bugs go into interviews. A ticket the review finds wrong is written again with `python scripts/bug_forge.py reticket <task> <bug-id>...`: the bug and its checks stay the same, and the task is validated again. Never delete a bug that interviews have used, because reports look bugs up by id. Retire it instead.
+
+**Calibration** (`python scripts/bug_forge.py calibrate <task>`) reads solve rates from graded interviews; staff practice runs don't count.
+- Each rate is weighed against what the bug's difficulty expects (80%, 55% and 30% for difficulties 1 to 3, as if from 4 interviews), so a few interviews don't swing it.
+- From 5 attempts on, a bug gets the difficulty its rate fits. Interviews then prefer ladders whose bugs still fit their tickets' difficulties.
+- A bug that plays two steps away from its difficulty, or that nobody fixed in 10 attempts, is retired: interviews stop drawing it.
+- `calibration.json` isn't part of the fingerprint, so it can be refreshed without proving the task again.
 
 **Where the code runs** (`app/workspace/runner.py`, `service.py`):
 - **Vercel Sandbox:** microVMs driven from the Python backend through its REST API, so there's no extra service.
@@ -181,7 +215,7 @@ Changing the code, the tests or the manifest invalidates the proof until the tas
   - **Credentials:** on Vercel, each request's OIDC token is used, so no access token has to be stored.
 - **Local runner:** folders on your machine with the same interface, for development and tests. It isn't isolated, so production refuses it.
 
-**Trying a task:** hiring managers and recruiters can open **Coding tasks** and press **Try the tickets** or **Try the feature**. They get the same workspace a candidate gets, with their own timer, and the root causes, acceptance tests and mutants stay hidden there too.
+**Trying a task:** hiring managers and recruiters can open **Coding tasks** and press **Try the tickets** or **Try the feature**. They get the same workspace a candidate gets, with their own timer, and the root causes, acceptance tests and mutants stay hidden there too. **Try the tickets** draws a ladder at random. The page lists each Fix ticket's variants: who wrote each one (by hand or Bug Forge), how many proved ladders include it, how often interviews fixed it, and whether it's retired.
 
 **Replay** (`app/workspace/events.py`): reviewers can watch the whole coding stage again.
 - **What's recorded:**
@@ -198,7 +232,8 @@ Changing the code, the tests or the manifest invalidates the proof until the tas
   - An interview driven only through the API has no editor events, so its replay shows the code saved at each test run.
 
 **Where the code lives:**
-- `app/workspace/controller.py` runs the stage, its ticket ladder and the feature;
+- `app/workspace/controller.py` runs the stage, draws its ticket ladder and runs the feature;
+- `app/workspace/forge.py` is Bug Forge, and `app/workspace/validation.py` the validator;
 - `app/workspace/grading.py` grades the final code, and `app/services/scoring.py` turns that into ratings;
 - `app/workspace/events.py` keeps the event log and proves each replay;
 - `frontend/src/components/workspace/` holds the editor, the recorder, the replay viewer and the observers' live view (`live.js`, `LiveWorkspace.jsx`);
@@ -399,7 +434,7 @@ app/
                          scoring, evidence, agreement metrics, golden set
   evals/golden_set.json  role-played interviews with known levels, for measuring the evaluator
   tasks/                 coding tasks for the Fix stage (repo, visible and hidden tests, bugs)
-  workspace/             task bank loader, bug validator, sandbox runners (Vercel Sandbox, local),
+  workspace/             task bank loader, Bug Forge, bug validator, sandbox runners (Vercel Sandbox, local),
                          the candidate workspace service, the AI assistant, and analytics (how
                          the candidate worked, for the report)
   rubric/  embeddings/  llm/
@@ -417,6 +452,7 @@ tests/                   pytest suite (runs offline: no Supabase, Groq or email 
 scripts/create_user.py   create staff accounts
 scripts/run_golden_set.py   measure the evaluator against the golden set
 scripts/validate_task.py    prove a coding task's bugs before they're used
+scripts/bug_forge.py        make new bugs for a coding task, prove them, and calibrate their difficulty
 scripts/push_env_to_vercel.py   copy settings from .env into the Vercel project
 vercel.json              Vercel Services config (frontend + backend, /api routing)
 ```
