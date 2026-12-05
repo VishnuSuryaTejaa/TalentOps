@@ -173,7 +173,8 @@ def test_a_practice_run_with_the_assistant_in_pair_mode(client, model):
     manager = _login(client)
     pid, view = _practice(client, manager)
     assert view["assistant"] == {"mode": "pair", "max_messages": 20, "left": 20, "hypothesis_gate": True,
-                                 "ticket": 1, "hypothesis": None, "changes_unlocked": False}
+                                 "ticket": 1, "hypothesis": None, "changes_unlocked": False,
+                                 "kind": "ticket", "plan": None, "plan_gate": False}
     source = client.get(f"/api/practice/{pid}/file", params={"path": "shop/pricing.py"}, headers=manager).json()["result"]["content"]
     line = next(text for text in source.splitlines() if "subtotal > BULK" in text)
     number = source.splitlines().index(line) + 1

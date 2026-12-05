@@ -253,14 +253,18 @@ def replay(scope: str, ident: str, fix: dict[str, Any], flow: dict[str, Any]) ->
     from app.workspace import controller, tasks
     start = tasks.workspace_files(fix["task_id"], [t["bug"] for t in fix["tickets"]], require_validated=False)
     line = timeline(scope, ident)
-    stage = controller.fix_stage(flow) or {}
-    stage_log = [entry for entry in flow.get("log") or [] if entry.get("stage") == stage.get("id")]
+    # The coding stages the workspace lived through (Fix, then Build), as one stretch of time.
+    work = [s for s in flow.get("stages") or [] if s["type"] in controller.WORK_TYPES and s.get("started_at")
+            and s.get("end_reason") != "not_available"] or [controller.fix_stage(flow) or {}]
+    ids = {s.get("id") for s in work}
+    stage_log = [entry for entry in flow.get("log") or [] if entry.get("stage") in ids]
     from app.workspace import assistant
     view = controller.staff_view(fix, flow)
-    return {"task": view["task"], "tickets": view["tickets"], "start": start,
+    return {"task": view["task"], "tickets": view["tickets"], "feature": view.get("feature"), "start": start,
             "assistant": {**view["assistant"], "exchanges": assistant.exchanges((scope, ident))},
             "events": line["events"], "truncated": line["truncated"],
-            "stage": {"started_at": stage.get("started_at"), "ended_at": stage.get("ended_at"),
-                      "end_reason": stage.get("end_reason"), "log": stage_log},
+            "stage": {"started_at": work[0].get("started_at"), "ended_at": work[-1].get("ended_at"),
+                      "end_reason": work[-1].get("end_reason"), "log": stage_log,
+                      "types": [s.get("type") for s in work if s.get("type")]},
             "final": {k: (fix.get("final") or {}).get(k) for k in ("changed", "added", "deleted")},
             "verified": verify(start, line["events"])}

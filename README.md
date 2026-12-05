@@ -26,7 +26,7 @@ An AI-assisted hiring platform: hiring managers request roles, recruiters publis
 4. **Scheduling**: the recruiter schedules an AI interview and picks its format:
    - **Q&A interview:** the kit's questions (Talk), then a few minutes for the candidate's own questions (Close).
    - **Screen · 30 min** or **Demo · 15 min:** Talk, then Fix (bug tickets in a real codebase), then Defend (questions about their own work on the tickets), then Close. They need a sandbox runner on the server.
-   - **Not yet available:** Standard · 60 min also has Read and Build stages, which aren't built yet. Scheduling refuses it and says what it's waiting for.
+   - **Standard · 60 min:** Talk (10 min), Read (6 min reading the task's code, with no AI), Fix (18 min), Build (14 min, a small feature in the same codebase), Defend (9 min), then Close (3 min). It needs a sandbox runner too.
    - **Replaced:** the earlier Coding screen · 30 min and Coding demo · 15 min had no Defend stage. They can't be scheduled any more, but interviews already booked with them still run.
 
    A private room is created and the invite is emailed. The room opens 15 minutes before the slot.
@@ -48,7 +48,7 @@ An AI-assisted hiring platform: hiring managers request roles, recruiters publis
    - consent to recording, to the integrity checks (see [Integrity](#integrity)) and to this interview's rules for AI (the assistant's mode and message limit, and no other AI tools or help).
 
    What it found is sent with the start of the interview and shown to the hiring team. Then the candidate joins. The AI interviewer speaks each question; the candidate answers out loud. The browser detects the end of each answer and the audio is transcribed (Groq Whisper).
-   **Typed answers:** a candidate with the typed-answers accommodation types every answer (⌘ or Ctrl + Enter sends it). One whose microphone can't be used can choose to type in the lobby, and the hiring team sees why. Typed and spoken answers are rated the same way: the judges only see the words, and delivery and accent are never scored. The interviewer asks the kit's questions word for word, in order; the resume-based question is adapted to a project on the candidate's resume. After each answer it either asks one follow-up or moves on to the next kit question. It follows up when the answer stayed general, skipped something important or made a claim worth checking, up to the kit's limit per question.
+   **Typed answers:** a candidate with the typed-answers accommodation types every answer (⌘ or Ctrl + Enter sends it). One whose microphone can't be used can choose to type in the lobby, and the hiring team sees why. Typed and spoken answers are rated the same way: the judges only see the words, and delivery and accent are never scored. The interviewer asks the kit's questions word for word, in order; the resume-based question is adapted to a project on the candidate's resume. After each answer it either asks one follow-up or moves on to the next kit question. It follows up when the answer stayed general, skipped something important or made a claim worth checking, up to the kit's limit per question. A follow-up that says the candidate mentioned something they never said (the model sometimes takes it from the code or the record it was shown) is dropped in code, and the interviewer moves on.
    While the interviewer decides, a second, smaller model tags the answer's evidence. It records which competencies the answer showed, using quotes that are checked against the transcript, plus claims worth verifying and gaps. Gaps include describing only the team's work, a hypothetical instead of real experience, or going off topic, and they get a follow-up. When time runs short, the remaining questions are reordered so that competencies with no evidence yet come first. A question whose skills were already covered well is still asked, but introduced as such. Each turn is one short HTTP request and the interview state is saved after every turn, so a refresh or dropped connection resumes where the candidate left off.
    **Observers:** a signed-in recruiter or hiring manager who opens the same link joins as an observer, never as the candidate. They watch the live transcript (and, in coding formats, the candidate's code as they write it), can end the interview, and can send notes to the interviewer ("go deeper on their caching work"). A pending note becomes the interviewer's next follow-up, phrased in its own words, and the candidate never sees it. Notes left before the interview starts are used after the first answer. Observers also see:
    - the interview plan: which kit question is being discussed and what it rates;
@@ -64,16 +64,26 @@ An AI-assisted hiring platform: hiring managers request roles, recruiters publis
    - Every transition is logged with its reason. The state is saved with the session, so a refresh resumes exactly where it was.
    - The candidate and observers see the stages and their timers.
 
-   **Fix (coding formats):** when Talk ends, the interviewer introduces the coding exercise, and the room switches to a workspace:
+   **Read (Standard · 60):** when Talk ends, the task's code opens read-only beside the interviewer: the files and an editor, with no AI and nothing to run or change.
+   - The interviewer asks 2 of the task's questions about the code (for example, what happens when a client calls POST /orders), with at most one follow-up each, and never says whether an answer is right.
+   - It ends after its questions, or when its 6 minutes run out.
+   - Observers see each question, the files it's about and what a strong answer covers.
+
+   **Fix (coding formats):** when Talk (or Read) ends, the interviewer introduces the coding exercise, and the room switches to a workspace:
    - a Monaco editor (VS Code's editor) with a file tree, editor tabs, a tests panel and a timer, in full screen (see [Integrity](#integrity));
    - files autosave every few seconds;
    - the candidate sees only the customer-style ticket text, one ticket at a time.
 
    **Run tests** runs the visible tests. **Submit fix** checks the open ticket with hidden tests in a separate sandbox. The candidate only learns "fixed", "not yet" or "broke something else". A fixed ticket, or one whose time box ends, opens the next.
 
-   The stage ends when every ticket is fixed, time runs out or the candidate presses I'm done. The candidate's changes are then kept with the interview, their sandbox is deleted, and the interviewer continues with the questions about their work (Defend) or with Close. Observers see each ticket, the bug behind it, the test runs, the submissions and the files changed.
+   The stage ends when every ticket is fixed, time runs out or the candidate presses I'm done. In Standard · 60, Build follows in the same workspace. Otherwise the candidate's changes are kept with the interview, their sandbox is deleted, and the interviewer continues with the questions about their work (Defend) or with Close. Observers see each ticket, the bug behind it, the test runs, the submissions and the files changed.
 
-   **Watching the coding live:** while the candidate codes, observers get a **Their code · live** tab beside the transcript.
+   **Build (Standard · 60):** after the tickets, the same workspace opens a feature ticket, for example "Let customers cancel an order".
+   - **A plan first:** a few lines on what they'll change, where, and how they'll test it (15 to 800 characters). They can revise it, and every version is kept. The AI assistant suggests changes only once it's saved.
+   - **Building it:** they change the code and add tests of their own; how well those tests catch mistakes is part of the work. **Submit feature** checks it with hidden acceptance tests. The candidate only learns how many checks pass, or that every check passes but other tests broke, never which ones.
+   - The stage ends when the feature is accepted, time runs out or they press I'm done. Observers see the feature, each version of the plan and every check.
+
+   **Watching the coding live:** while the candidate codes (in Fix, and in Build after it), observers get a **Their code · live** tab beside the transcript.
    - It shows a read-only copy of the candidate's editor that updates every 2 seconds. It follows the file they have open, or any file the observer picks, and can show the changes since the start. Changed lines are highlighted for a few seconds.
    - Beside the code: the last test run or submission, the AI assistant conversation, and what else they did (opening files, leaving the tab, submissions), newest first. The status line says when they last edited and when they're away from the coding tab.
    - Notes sent while they code are kept for the questions about their work: the Defend plan is built with them.
@@ -123,16 +133,17 @@ python scripts/run_golden_set.py --noise --consistency --out report.json
 
 Each request makes one evaluation (three judge calls), paced for the free Groq tier, so the 19 evaluations of a full run take about 10 minutes.
 
-## Coding tasks (for the Fix stage)
+## Coding tasks (for the Read, Fix and Build stages)
 
-The Fix stage gives the candidate a real codebase with bugs to find and fix. Tasks live server-side in `app/tasks/<task>/`:
+The coding stages give the candidate a real codebase: to read (Read), with bugs to find and fix (Fix), and with a feature to build (Build). Tasks live server-side in `app/tasks/<task>/`:
 
 | File | What it holds | Who sees it |
 |---|---|---|
-| `manifest.json` | Stack, run commands, competencies with 1–4 anchors, and the bugs: their customer-style tickets, exact code edits, the hidden tests each breaks, root causes and Defend questions | Server only; the candidate sees just the tickets |
+| `manifest.json` | Stack, run commands, competencies with 1–4 anchors, the Read questions with what a strong answer covers, the bugs (their customer-style tickets, exact code edits, the hidden tests each breaks, root causes and Defend questions) and the features (their tickets, reference solutions and mutants) | Server only; the candidate sees just the tickets |
 | `repo/` | The clean project, in which every test passes | The candidate, with the bugs injected |
 | `tests/visible/` | Tests shipped with the workspace | The candidate |
 | `tests/hidden/` | Grading tests | Server only |
+| `tests/acceptance/` | Each feature's acceptance tests | Server only |
 | `assistant_policy.json` | What the AI assistant may do in each stage | Server only |
 
 The first task, `py-fastapi-orders`, is a small FastAPI orders service with three bugs of rising difficulty:
@@ -140,11 +151,19 @@ The first task, `py-fastapi-orders`, is a small FastAPI orders service with thre
 2. A rounding mode that no visible test catches, so the candidate must reproduce it themselves.
 3. A stale cache after refunds: the symptom shows in one endpoint, but the cause is in another file.
 
+It also has three Read questions and one feature, order cancellation, with 5 acceptance tests and 5 mutants. A mutant is a planted mistake in the reference solution, such as cancelling twice refunding twice; the candidate's tests should catch it.
+
 A bug is used in interviews only after the validator has proved it. The validator checks that:
 - the clean project passes every test and starts;
 - each bug breaks exactly the hidden tests it declares;
 - the visible tests behave as the ticket says;
 - all bugs apply together, and each can be fixed on its own.
+
+A feature is used only after the validator has proved that:
+- the clean project fails at least one acceptance test, so there is something to build;
+- its reference solution starts and passes every test, with or without the Fix bugs, so the feature can be built without fixing them;
+- each Fix bug still breaks exactly its hidden tests on top of the reference, so the candidate's tests can be run against it;
+- each mutant breaks at least one acceptance test. Mutants that don't are reported and left out.
 
 ```bash
 python scripts/validate_task.py py-fastapi-orders     # writes validation.json, tied to the task's fingerprint
@@ -162,7 +181,7 @@ Changing the code, the tests or the manifest invalidates the proof until the tas
   - **Credentials:** on Vercel, each request's OIDC token is used, so no access token has to be stored.
 - **Local runner:** folders on your machine with the same interface, for development and tests. It isn't isolated, so production refuses it.
 
-**Trying a task:** hiring managers and recruiters can open **Coding tasks** and press Try it. They get the same workspace a candidate gets, with their own timer, and the root causes stay hidden there too.
+**Trying a task:** hiring managers and recruiters can open **Coding tasks** and press **Try the tickets** or **Try the feature**. They get the same workspace a candidate gets, with their own timer, and the root causes, acceptance tests and mutants stay hidden there too.
 
 **Replay** (`app/workspace/events.py`): reviewers can watch the whole coding stage again.
 - **What's recorded:**
@@ -179,7 +198,7 @@ Changing the code, the tests or the manifest invalidates the proof until the tas
   - An interview driven only through the API has no editor events, so its replay shows the code saved at each test run.
 
 **Where the code lives:**
-- `app/workspace/controller.py` runs the stage and its ticket ladder;
+- `app/workspace/controller.py` runs the stage, its ticket ladder and the feature;
 - `app/workspace/grading.py` grades the final code, and `app/services/scoring.py` turns that into ratings;
 - `app/workspace/events.py` keeps the event log and proves each replay;
 - `frontend/src/components/workspace/` holds the editor, the recorder, the replay viewer and the observers' live view (`live.js`, `LiveWorkspace.jsx`);
@@ -197,6 +216,9 @@ When the interview is evaluated, `app/workspace/grading.py` grades the candidate
   - **Each ticket:** fixed (all of the bug's hidden tests pass), partly fixed (the symptom, not the root cause) or not fixed, and whether it was submitted.
   - **Regressions:** official tests their changes broke. Tests that a bug still in the code explains don't count; the task's validation proof says which tests each bug breaks.
   - **Their own tests:** how many pass, and which reproduce a bug. A test reproduces a bug when it fails with an assertion on the starting code and passes on the final code.
+  - **The feature (Build):** accepted (every acceptance test passes), partly built or not built, whether it was accepted during the stage, and their plan.
+  - **Test strength:** their own tests run against the reference solution with bugs seeded into it one at a time: the bugs of the tickets they reached and, after Build, the feature's mutants. A test counts only when it passes on the reference, and a seeded bug is caught when one of those tests fails on it. The report lists each seeded bug, caught or missed, and which test caught it.
+  - **Lint:** new pyflakes warnings in the Python files they changed or added. Warnings already in the starting code don't count.
 - **Reproducible:** the result is stored with a hash of the files it graded, and the same files always give the same result. If the sandbox fails, the evaluation retries up to 3 times, then reports the ratings as not measured instead of guessing.
 
 The ratings follow written rules (`app/services/scoring.py`):
@@ -204,17 +226,20 @@ The ratings follow written rules (`app/services/scoring.py`):
 | Competency | 4 | 3 | 2 | 1 |
 |---|---|---|---|---|
 | Debugging (must-have) | Every bug fixed, and one of their own tests reproduces a bug | At least half the bugs fixed, weighted by difficulty (1–3), or all of them without such a test | Something fixed or partly fixed | Nothing fixed |
-| Testing | Needs a person's judgment, so the measured rating stops at 3 | One of their own tests reproduces a bug | Ran the tests, or wrote tests | Neither |
+| Testing | Their tests catch at least 60% of the seeded bugs, out of at least 3 | One of their own tests reproduces a bug, or catches one of the feature's mutants | Ran the tests, or wrote tests | Neither |
+| Building a feature (Build) | Accepted, with a plan, and no new lint warnings | Accepted | Part of it works: some of the checks it needs pass | Not built |
 
-- **Penalty:** each official test their changes broke takes a point off Debugging, never below 1.
+- **Penalty:** each official test their changes broke takes a point off Debugging, never below 1 (off Building when there's no Fix stage).
+- **Older gradings:** one from before test strength existed stops Testing at 3, as before.
 - **Uncertain results:** a rating is marked uncertain, and the scorecard says why, when:
   - the final code doesn't start or its tests time out (then only the fixes verified at submission count);
   - the stage was cut short;
   - the task has changed since the interview.
-- **With Defend:** debugging and testing blend these measured ratings with the judges' ratings of the candidate's answers about their work. Code reading and judgment with AI, which no test measures, are rated from those answers alone (see **Defend** below).
+- **With Defend:** debugging and testing blend these measured ratings with the judges' ratings of the candidate's answers about their work. Judgment with AI, which no test measures, is rated from those answers alone (see **Defend** below).
+- **Code reading** is rated by judges: from the Read answers, the Defend answers, or half each when both rated it.
 
 **Where it shows:**
-- **Review page:** the **Coding exercise** card lists each ticket's result. The scorecard shows the coding competencies under **Coding task**, with the facts behind each rating and, where Defend rated them too, both parts of the blend and the Defend judges' votes.
+- **Review page:** the **Coding exercise** card lists each ticket's result, the feature with their plan, the seeded bugs their tests caught and missed, and the lint result. The scorecard shows the coding competencies under **Coding task**, with the facts behind each rating and, where Defend rated them too, both parts of the blend and the Defend judges' votes.
 - **Next round:** what to validate there includes the Defend questions of the bugs the candidate worked on, unfixed ones first.
 - **Practice runs:** after I'm done, staff see the same grading and the ratings an interview would get (`POST /api/practice/{pid}/grade`).
 
@@ -226,6 +251,7 @@ The coding stage can include an AI assistant (`app/workspace/assistant.py`). It'
   - **Explain:** explains code, errors, test output and libraries. It never writes code.
   - **Pair:** explains, and can suggest up to 2 small changes to the open file. The candidate sees each change as a diff, then applies or dismisses it. An applied change is an ordinary edit, so it can be undone.
   - **Hypothesis first:** in Pair mode, changes unlock for a ticket only after the candidate writes what they think is wrong and where. Before that, "where's the bug?" gets a guiding question instead of an answer.
+  - **Plan first (Build):** the same for the feature: changes unlock once the candidate has saved their plan.
 - **Choosing the mode:**
   - The recruiter picks it when scheduling: Pair (the default), Explain or Off.
   - The choice can only make the assistant stricter than the stage and the task allow (`assistant_policy.json`); a task without that file has no assistant.
@@ -234,8 +260,8 @@ The coding stage can include an AI assistant (`app/workspace/assistant.py`). It'
   - New code is removed from replies in Explain mode and before the hypothesis. A short name or expression is kept, and so are quotes of the candidate's own file.
   - A suggested change must match the open file in exactly one place and stay small. It also can't remove or weaken a test or an assertion.
   - Replies arrive whole rather than streamed, because each one is checked against these rules first.
-- **What it sees:** the ticket, the file list, the open file and selection, and the last test run. It never sees bug ids, root causes, hidden tests or the answers.
-- **Budget:** 20 messages per stage, at least 3 seconds apart. A message the model fails to answer isn't counted.
+- **What it sees:** the ticket (or the feature's ticket and their plan), the file list, the open file and selection, and the last test run. It never sees bug ids, root causes, hidden or acceptance tests, the feature's reference solution or mutants, or the answers.
+- **Budget:** each stage has its own: 20 messages for the tickets and 12 for the feature (`assistant_policy.json`), at least 3 seconds apart. A message the model fails to answer isn't counted.
 - **What's logged:** each exchange is stored (A1, A2, …) and appears in the replay. The log covers:
   - what the assistant saw;
   - its reply, and any code the rules removed;
@@ -255,6 +281,7 @@ After the coding stage, the interviewer asks a few questions about what the cand
 
 - **The work record:** built in code from the stage's log. Each fact has an id that questions cite:
   - the tickets they reached and how each ended (T1, T2, …);
+  - the feature, if they reached Build: its ticket and how its checks went (F1), and their first and last plan (F2, F3);
   - each place they changed, as a diff, with the function it's in (D1, D2, …);
   - their test runs and the tests they added or changed (R1, R2);
   - their hypotheses (H1, …) and their exchanges with the AI assistant, with what they did with each suggested change (A1, …).
@@ -267,8 +294,9 @@ After the coding stage, the interviewer asks a few questions about what the cand
   If the model fails or takes longer than 20 seconds, questions built from the record in code fill in, and the plan says so.
 - **Asking:** the interviewer asks them in order, with at most one follow-up each, and never says whether an answer is right. A note from an observer can shape the plan or a follow-up.
 - **Rating:** three separate judges rate the Defend answers against the work record. The kit's judges rate only the kit's questions, which are the same for every candidate.
-  - Debugging and testing: 60% the hidden tests, 40% the Defend answers. If the two are 2 or more points apart, the report asks a person to read the answers and watch the replay.
-  - Code reading, and judgment with AI (only when they used the assistant): rated from the Defend answers alone, and only when a Defend question was about them.
+  - Debugging, testing and building a feature: 60% the tests (the hidden tests, or the feature's acceptance tests), 40% the Defend answers. If the two are 2 or more points apart, the report asks a person to read the answers and watch the replay.
+  - Code reading: from the Defend answers, blended half and half with the Read answers when Read rated it too (three separate Read judges rate those against the code and what each question looks for).
+  - Judgment with AI (only when they used the assistant): rated from the Defend answers alone, and only when a Defend question was about it.
 - **Where it shows:**
   - Observers see each planned question, the facts it cites and what a strong answer covers.
   - The report has a **Questions about their work** card and shows each blend, for example "Tests 4 · Defend answers 2 → 3.2". Each fact a question cites links to its moment in the replay.
@@ -278,13 +306,14 @@ After the coding stage, the interviewer asks a few questions about what the cand
 
 The review page (`/manager/review/<room>`) shows each claim next to the evidence behind it.
 
-- **Stages:** a strip at the top shows the stages in order, how long each took and what it showed: answers rated, tickets fixed and test runs, Defend questions answered, and how the interview ended. Picking a stage scrolls to its evidence.
+- **Stages:** a strip at the top shows the stages in order, how long each took and what it showed: answers rated, Read questions answered, tickets fixed and test runs, whether the feature was accepted, Defend questions answered, and how the interview ended. Picking a stage scrolls to its evidence.
 - **Competencies:** each shows its rating, a confidence badge, what the rating rests on (the kit's judges, tests, tests and Defend answers, or Defend answers alone), and the agree / too high / too low buttons, the coding ratings included.
   - Each quote or claim is a chip. It opens the answer it comes from in the transcript, with the quoted words marked.
   - A coding competency also lists its moments in the replay: tickets fixed, the first test run, their own test failing and then passing, the final run, each exchange with the AI assistant and each change applied from it.
-- **Fix: how they worked** (`app/workspace/analytics.py`): facts computed in code from the stage's log, with no model. They are never turned into a rating.
+- **Reading the code:** each Read question, the files it's about, what a strong answer covers, links to their answers, and the Read judges. The Read answers aren't listed with the kit's questions, since the kit's judges don't rate them.
+- **Fix and Build: how they worked** (`app/workspace/analytics.py`): facts computed in code from the stages' log, with no model. They are never turned into a rating.
   - every test run and submission, with what passed and failed, and when each ticket opened;
-  - time per ticket, with its test runs and submissions;
+  - time per ticket and on the feature, with its test runs and submissions, and when they wrote their plan;
   - how they tested: whether they ran the tests before changing anything, whether a test of their own reproduced a bug (it failed, then passed), and whether their final code was tested;
   - the AI assistant: the mode, messages used, the first question, hypotheses, answers held back, changes suggested, applied, dismissed or out of date, whether the tests were run after each applied change, and how many of the lines they added came from it;
   - pastes, and pauses of 2 minutes or more, with how long the tab was hidden.

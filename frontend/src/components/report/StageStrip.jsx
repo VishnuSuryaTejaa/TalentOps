@@ -19,7 +19,8 @@ export default function StageStrip({ stages = [], outcomes = {}, sections = [] }
   if (ran.length < 2) return null;
   const minutes = stages.map(s => (s.started_at ? minutesBetween(s.started_at, s.ended_at) : null));
   const total = minutes.reduce((a, m) => a + (m || 0), 0) || 1;
-  const jump = (type) => document.getElementById(`stage-${type}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  // Fix and Build share one workspace, so Build's evidence is in the coding exercise card.
+  const jump = (type) => document.getElementById(`stage-${type === 'build' ? 'fix' : type}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   return (
     <Card title="Interview stages" description="In order, with what each showed. Pick a stage to see its evidence.">
       <div className="flex gap-0.5 h-2 rounded-[2px] overflow-hidden" aria-hidden>

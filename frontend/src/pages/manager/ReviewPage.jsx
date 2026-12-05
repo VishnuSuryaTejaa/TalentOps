@@ -16,6 +16,8 @@ const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : null; 
 const pct01 = (v) => { const n = num(v); return n == null ? null : Math.round(n <= 1 ? n * 100 : n); };
 const titleCase = (s = '') => s.replace(/[_-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 const toIntegrity = () => document.getElementById('integrity')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+// The graded feature (Build), for the stage strip.
+const FEATURE_OUTCOME = { accepted: 'Feature accepted', partly: 'Feature partly built', not_built: 'Feature not built', unknown: 'The feature couldn’t be tested' };
 
 const DECISIONS = [
   { id: 'advance', label: 'Advance', hint: 'Move to the next round', icon: ArrowRightCircle, cls: 'peer-checked:border-brand-500 peer-checked:bg-brand-50' },
@@ -232,9 +234,12 @@ export default function ReviewPage({ roomId }) {
   const isV2 = rec.evaluator_version === 'v2';
   const defendPlan = isV2 && coding && evaluation?.scorecard?.v2?.defend?.probes?.length ? evaluation.scorecard.v2.defend : null;
   const staged = Boolean(coding?.stages?.length);
-  const talkRows = defendPlan ? qa.filter(t => t.stage !== 'defend') : qa;
+  // The Read answers have their own card ("Reading the code", in the evaluation), rated by the Read judges.
+  const readPlan = isV2 && evaluation?.scorecard?.v2?.read?.questions?.length ? evaluation.scorecard.v2.read : null;
+  const talkRows = qa.filter(t => !(defendPlan && t.stage === 'defend') && !(readPlan && t.stage === 'read'));
   const defendRows = defendPlan ? qa.filter(t => t.stage === 'defend') : [];
-  const qLabel = (t, i) => (t.kind === 'follow_up' ? 'Follow-up:' : t.stage === 'defend' && t.probe ? `${t.probe}.` : isV2 && t.kit_q ? `Q${t.kit_q}.` : `Q${t.question_number || i + 1}.`);
+  const qLabel = (t, i) => (t.kind === 'follow_up' ? 'Follow-up:' : t.stage === 'defend' && t.probe ? `${t.probe}.` : t.stage === 'read' && t.read_q ? `${t.read_q}.`
+    : isV2 && t.kit_q ? `Q${t.kit_q}.` : `Q${t.question_number || i + 1}.`);
   const notes = (t) => t.evaluator_notes ? (
     <p className="text-xs text-slate-500"><span className="font-medium text-slate-600">Evaluator:</span> {t.evaluator_notes}
       {num(t.technical_accuracy) != null && <span className="ml-1 tabular-nums">({Math.round(num(t.technical_accuracy))}/100)</span>}</p>
@@ -245,12 +250,15 @@ export default function ReviewPage({ roomId }) {
   const fixed = g?.status === 'graded' ? g.tickets.filter(t => t.state === 'fixed').length : coding?.tickets?.filter(t => t.status === 'done').length;
   const reached = (coding?.tickets || []).filter(t => !['locked', 'not_reached'].includes(t.status)).length;
   const runs = coding?.behavior?.testing?.runs;
+  const feature = g?.status === 'graded' ? g.feature : null;
   const outcomes = {
     ...(evaluated && talkRows.length ? { talk: `${talkRows.length} answer${talkRows.length === 1 ? '' : 's'}${isV2 ? ' · rated by the kit’s judges' : ''}` } : {}),
+    ...(readPlan ? { read: `${readPlan.questions.length} question${readPlan.questions.length === 1 ? '' : 's'} about the code · ${readPlan.questions.filter(q => q.turns?.length).length} answered` } : {}),
     ...(coding ? { fix: `${fixed ?? 0} of ${reached || coding.tickets.length} ticket${(reached || coding.tickets.length) === 1 ? '' : 's'} fixed${g?.status === 'graded' ? ' in the final code' : ''}${runs != null ? ` · ${runs ? `ran the tests ${runs === 1 ? 'once' : runs === 2 ? 'twice' : `${runs} times`}` : 'never ran the tests'}` : ''}` } : {}),
+    ...(feature ? { build: `${FEATURE_OUTCOME[feature.state] || 'The feature'}${feature.tests_passed != null ? ` · ${feature.tests_passed} of ${feature.tests_total} checks pass` : ''}${feature.plans ? '' : ' · no plan'}` } : {}),
     ...(defendPlan ? { defend: `${defendPlan.probes.length} questions about their work · ${defendPlan.probes.filter(p => p.turns?.length).length} answered` } : {}),
   };
-  const sections = [evaluated && talkRows.length && 'talk', coding && 'fix', defendPlan && 'defend'].filter(Boolean);
+  const sections = [evaluated && talkRows.length && 'talk', readPlan && 'read', coding && 'fix', coding && 'build', defendPlan && 'defend'].filter(Boolean);
 
   return (
     <>

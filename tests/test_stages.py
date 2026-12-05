@@ -24,12 +24,16 @@ def test_templates_add_up_and_formats_run_once_their_stages_are_built():
     assert stages.stage_minutes("screen_30", 45) == [("talk", 7), ("fix", 15), ("defend", 6), ("close", 2)]
     assert stages.duration_of("screen_30", 45) == 30 and stages.duration_of("qa", 45) == 45
     assert stages.is_available("qa") and stages.is_available("screen_30") and stages.is_available("demo_15")
-    assert stages.missing_capabilities("standard_60") == ["build_tasks", "read_tasks"]  # Read and Build aren't built
-    assert stages.resolve("standard_60") == "qa" and stages.resolve("coding_30") == "coding_30"   # retired, still runs
+    assert stages.missing_capabilities("standard_60") == [] and stages.is_available("standard_60")
+    assert stages.resolve("standard_60") == "standard_60" and stages.resolve("coding_30") == "coding_30"   # retired, still runs
     assert stages.replaced_by("coding_30") == "screen_30" and stages.replaced_by("screen_30") is None
     assert stages.TEMPLATES["screen_30"]["task"] == stages.TEMPLATES["demo_15"]["task"] == "py-fastapi-orders"
+    assert stages.TEMPLATES["standard_60"]["task"] == "py-fastapi-orders"
+    assert stages.items_of("standard_60", "read") == 2 and stages.items_of("standard_60", "build") == 1
+    assert stages.uses_task("standard_60") and not stages.uses_task("qa")
     catalog = {c["id"]: c for c in stages.catalog(20)}
-    assert "coding_30" not in catalog and catalog["standard_60"]["waiting_for"] == "the Build stage and the Read stage"
+    assert "coding_30" not in catalog and "practice_build" not in catalog                # retired; internal
+    assert catalog["standard_60"]["available"] and not catalog["standard_60"].get("waiting_for")
     assert catalog["qa"]["available"] and [s["minutes"] for s in catalog["qa"]["stages"]] == [18, 2]
     assert [s["label"] for s in catalog["standard_60"]["stages"]] == ["Talk", "Read", "Fix", "Build", "Defend", "Close"]
     with pytest.raises(ValueError):

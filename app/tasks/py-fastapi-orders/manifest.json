@@ -12,31 +12,39 @@
     "timeout_s": 60
   },
   "stages": {
-    "fix": {"bugs": ["bulk-discount-threshold", "rounding-half-up", "refund-summary-cache"], "ai_policy": "pair"}
+    "read": {"questions": ["R1", "R2", "R3"]},
+    "fix": {"bugs": ["bulk-discount-threshold", "rounding-half-up", "refund-summary-cache"], "ai_policy": "pair"},
+    "build": {"features": ["order-cancellation"], "ai_policy": "pair"}
   },
   "competencies": [
-    {"id": "debugging", "name": "Debugging", "weight": 0.35, "must_have": true,
+    {"id": "debugging", "name": "Debugging", "weight": 0.28, "must_have": true,
      "description": "Reproduces the problem, finds the root cause and fixes it without breaking anything else.",
      "anchors": {"1": "Changes code or tests at random; the bug isn't fixed or something else breaks.",
                  "2": "Fixes the symptom, or only after heavy hints; the root cause stays unclear.",
                  "3": "Reproduces the bug, finds the root cause and fixes it cleanly.",
                  "4": "Fixes the root cause quickly, explains why it happened and guards against it coming back."}},
-    {"id": "testing", "name": "Testing", "weight": 0.25, "must_have": false,
-     "description": "Uses and writes tests to reproduce the problem and prove the fix.",
-     "anchors": {"1": "Never runs or writes tests.", "2": "Runs the existing tests only.",
-                 "3": "Writes a test that reproduces the bug before or with the fix.",
-                 "4": "Writes focused regression tests, including the edge cases around the bug."}},
-    {"id": "code_reading", "name": "Code reading", "weight": 0.2, "must_have": false,
+    {"id": "testing", "name": "Testing", "weight": 0.2, "must_have": false,
+     "description": "Uses and writes tests to reproduce a problem, prove a fix and check new behaviour.",
+     "anchors": {"1": "Never runs or writes tests.", "2": "Runs the existing tests only, or writes tests that check little.",
+                 "3": "Writes a test that reproduces the bug before or with the fix, or that checks the new feature.",
+                 "4": "Writes focused tests, edge cases included, that would catch most of the bugs planted in the code."}},
+    {"id": "code_reading", "name": "Code reading", "weight": 0.16, "must_have": false,
      "description": "Finds their way around unfamiliar code and follows data through it.",
      "anchors": {"1": "Can't locate the relevant code.", "2": "Finds it with help or by search alone.",
                  "3": "Follows the request path from the API to the cause on their own.",
                  "4": "Builds an accurate model of the service and spots related risks."}},
-    {"id": "ai_judgment", "name": "Judgment with AI", "weight": 0.2, "must_have": false,
+    {"id": "ai_judgment", "name": "Judgment with AI", "weight": 0.16, "must_have": false,
      "description": "Uses the assistant to go faster while checking what it suggests.",
      "anchors": {"1": "Applies suggestions without reading them, including wrong ones.",
                  "2": "Reviews some suggestions but misses wrong ones.",
                  "3": "Checks suggestions against the code and tests before applying them.",
-                 "4": "Steers the assistant precisely and catches its mistakes."}}
+                 "4": "Steers the assistant precisely and catches its mistakes."}},
+    {"id": "building", "name": "Building a feature", "weight": 0.2, "must_have": false,
+     "description": "Plans a small feature, builds it to the ticket's rules and keeps the code clean.",
+     "anchors": {"1": "The feature doesn't work, or there's no real attempt.",
+                 "2": "Part of it works; some of the ticket's rules are missing or wrong.",
+                 "3": "Builds the feature to the ticket's rules without breaking anything else.",
+                 "4": "Plans it first, builds every rule cleanly and leaves nothing for the linter to flag."}}
   ],
   "bugs": [
     {
@@ -75,5 +83,152 @@
                  "Why fix it in the refund path instead of turning the cache off?",
                  "What else could leave the cache stale, and how would you catch it in tests?"]
     }
+  ],
+  "read": {
+   "questions": [
+    {
+     "id": "R1",
+     "text": "Walk me through what happens when a client calls POST /orders, from the request coming in to the response going out.",
+     "looks_for": [
+      "FastAPI checks the JSON body against the OrderIn and Item models in shop/api.py before any of the service's code runs: an empty item list, a price of zero or less, or a quantity outside 1 to 1000 is rejected with 422.",
+      "price_order in shop/pricing.py adds up unit price times quantity, compares the subtotal with a bulk-discount threshold of 1,000 to give 10% off, and charges 18% tax on the discounted amount.",
+      "Each amount is rounded to the currency's minor unit by round_money in shop/money.py (2 decimals, none for JPY), and money stays Decimal, never float.",
+      "The store in shop/store.py keeps the order in memory with status paid and nothing refunded; the response is the order's summary from store.summary (amounts as strings, status code 201), and that summary is cached for later reads."
+     ],
+     "files": [
+      "shop/api.py",
+      "shop/pricing.py",
+      "shop/money.py",
+      "shop/store.py"
+     ]
+    },
+    {
+     "id": "R2",
+     "text": "Refund requests carry an Idempotency-Key header. What does the service do with it, and what would go wrong if this service ran on two servers behind a load balancer?",
+     "looks_for": [
+      "refund in shop/refunds.py first looks the key up in the order's refunds: a retry with the same key gets the stored answer back and no second refund is made.",
+      "A new key is checked against what was paid: the amount is rounded, must be positive, and what's already refunded plus this amount can't exceed the total (409 otherwise).",
+      "Everything lives in one process's memory (OrderStore), so each server would have its own orders, keys and cached summaries: an order created on one server is unknown on the other, and a retry that lands on the other server isn't recognised.",
+      "It would need shared storage for orders, idempotency keys and the cache (or no local cache); two requests for the same order at the same moment could also race."
+     ],
+     "files": [
+      "shop/refunds.py",
+      "shop/store.py",
+      "shop/api.py"
+     ]
+    },
+    {
+     "id": "R3",
+     "text": "Suppose we start selling in Bahraini dinar, which has three decimal places. Which parts of the code would have to change, and what would you check?",
+     "looks_for": [
+      "The currency's decimals live in CURRENCY_DECIMALS in shop/money.py; round_money uses them, so BHD needs an entry there with 3.",
+      "The API only accepts the currencies listed in OrderIn's Literal in shop/api.py, so BHD must be added there too.",
+      "Item and RefundIn allow at most 2 decimal places (decimal_places=2), so a price or refund with 3 decimals would be rejected.",
+      "The bulk-discount threshold of 1,000 is in the order's own currency, so 1,000 dinar is a very different amount: a pricing question to raise, plus tests per currency."
+     ],
+     "files": [
+      "shop/money.py",
+      "shop/api.py",
+      "shop/pricing.py"
+     ]
+    }
+   ]
+  },
+  "features": [
+   {
+    "id": "order-cancellation",
+    "title": "Order cancellation",
+    "difficulty": 2,
+    "ticket": {
+     "title": "Let customers cancel an order",
+     "body": "Support needs a way to cancel an order before it ships. Add POST /orders/{id}/cancel:\n- Cancelling a paid order refunds the whole amount. The response is the order's summary, with status \"cancelled\", refunded equal to the total and a balance of 0.\n- Cancelling an order that's already cancelled is safe: the same summary comes back, and nothing more is refunded.\n- An order that has had any refund can't be cancelled: respond with 409.\n- A cancelled order can't be refunded any more (409).\n- An unknown order: 404.\nGET /orders/{id} must show the cancellation straight away."
+    },
+    "acceptance_tests": [
+     "test_cancel_refunds_the_whole_order",
+     "test_cancel_is_safe_to_retry",
+     "test_refunded_orders_cannot_be_cancelled",
+     "test_cancelled_orders_cannot_be_refunded",
+     "test_cancelling_an_unknown_order_is_not_found"
+    ],
+    "reference": [
+     {
+      "file": "shop/refunds.py",
+      "find": "    return record\n",
+      "replace": "    return record\n\n\ndef cancel(store: OrderStore, order_id: int) -> dict:\n    \"\"\"Cancel an order before it ships: the whole amount is refunded. Safe to retry.\"\"\"\n    order = store.get(order_id)\n    if order[\"status\"] == \"cancelled\":                 # a retry: the same answer, nothing refunded twice\n        return store.summary(order_id)\n    if order[\"refunded\"] > 0:\n        raise RefundError(\"An order with refunds can't be cancelled.\")\n    order.update(refunded=order[\"total\"], status=\"cancelled\")\n    store.save(order)\n    store.invalidate(order_id)                         # the order page must show it straight away\n    return store.summary(order_id)\n"
+     },
+     {
+      "file": "shop/api.py",
+      "find": "from shop.refunds import RefundError, refund",
+      "replace": "from shop.refunds import RefundError, cancel, refund"
+     },
+     {
+      "file": "shop/api.py",
+      "find": "        return refund(store, order_id, body.amount, idempotency_key)\n    except KeyError:\n        raise HTTPException(404, \"Order not found.\")\n    except RefundError as exc:\n        raise HTTPException(409, str(exc))\n",
+      "replace": "        return refund(store, order_id, body.amount, idempotency_key)\n    except KeyError:\n        raise HTTPException(404, \"Order not found.\")\n    except RefundError as exc:\n        raise HTTPException(409, str(exc))\n\n\n@app.post(\"/orders/{order_id}/cancel\")\ndef cancel_order(order_id: int) -> dict:\n    try:\n        return cancel(store, order_id)\n    except KeyError:\n        raise HTTPException(404, \"Order not found.\")\n    except RefundError as exc:\n        raise HTTPException(409, str(exc))\n"
+     }
+    ],
+    "mutants": [
+     {
+      "id": "stale-summary",
+      "title": "The cached order summary isn't cleared",
+      "edits": [
+       {
+        "file": "shop/refunds.py",
+        "find": "    store.save(order)\n    store.invalidate(order_id)                         # the order page must show it straight away\n",
+        "replace": "    store.save(order)\n"
+       }
+      ]
+     },
+     {
+      "id": "nothing-refunded",
+      "title": "Cancelling doesn't refund the amount paid",
+      "edits": [
+       {
+        "file": "shop/refunds.py",
+        "find": "    order.update(refunded=order[\"total\"], status=\"cancelled\")\n",
+        "replace": "    order.update(status=\"cancelled\")\n"
+       }
+      ]
+     },
+     {
+      "id": "refunded-orders-cancel",
+      "title": "Orders with refunds can still be cancelled",
+      "edits": [
+       {
+        "file": "shop/refunds.py",
+        "find": "    if order[\"refunded\"] > 0:\n        raise RefundError(\"An order with refunds can't be cancelled.\")\n",
+        "replace": ""
+       }
+      ]
+     },
+     {
+      "id": "retry-refused",
+      "title": "Cancelling twice is refused instead of answered again",
+      "edits": [
+       {
+        "file": "shop/refunds.py",
+        "find": "    if order[\"status\"] == \"cancelled\":                 # a retry: the same answer, nothing refunded twice\n        return store.summary(order_id)\n",
+        "replace": ""
+       }
+      ]
+     },
+     {
+      "id": "unknown-order",
+      "title": "An unknown order isn't answered with 404",
+      "edits": [
+       {
+        "file": "shop/api.py",
+        "find": "        return cancel(store, order_id)\n    except KeyError:\n        raise HTTPException(404, \"Order not found.\")\n",
+        "replace": "        return cancel(store, order_id)\n"
+       }
+      ]
+     }
+    ],
+    "probes": [
+     "Where did you put the cancellation logic, and why there?",
+     "What happens if a refund and a cancellation for the same order arrive at the same moment?",
+     "Which of the ticket's rules do your own tests check, and which would you add next?"
+    ]
+   }
   ]
 }

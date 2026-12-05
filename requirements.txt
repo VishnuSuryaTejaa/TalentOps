@@ -11,3 +11,4 @@ langgraph==1.0.3            # screening pipeline graph
 pypdf==6.9.0                # resume parsing (PDF)
 pdfplumber==0.11.4          # resume parsing (PDF layout fallback)
 python-docx==1.1.2          # resume parsing (Word)
+pyflakes==3.4.0             # lint of the candidate's code in grading (reads it, never runs it)

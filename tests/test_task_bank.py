@@ -48,7 +48,7 @@ def test_only_bugs_validated_for_this_version_can_be_used(monkeypatch):
 
 def test_the_shipped_task_validates_and_its_record_is_current():
     report = validation.validate(TASK)
-    assert report["ok"] and report["tests"] == {"visible": 4, "hidden": 10}
+    assert report["ok"] and report["tests"] == {"visible": 4, "hidden": 10, "acceptance": 5}
     assert {b["id"]: len(b["hidden_failing"]) for b in report["bugs"]} == {
         "bulk-discount-threshold": 2, "rounding-half-up": 2, "refund-summary-cache": 2}
     assert tasks.validation(TASK)["fingerprint"] == tasks.fingerprint(TASK)       # validation.json is up to date

@@ -7,6 +7,8 @@
     changes()           the candidate's changes against the starting files (for replay and grading)
     close_workspace()   deletes the box
     run_suite()         a one-off box for a fixed set of files (final grading, build item 10)
+    run_variants()      a one-off box running the same tests on several versions of the code (how strong
+                        a candidate's own tests are: do they catch bugs seeded into a reference solution?)
 
 Hidden tests never enter a candidate's box; grading runs them in a separate, fresh one. Calls that
 resume a timed-out Vercel session update state["box"], so callers save the state after each call.
@@ -17,6 +19,8 @@ import datetime as dt
 import difflib
 import hashlib
 import json
+import random
+import secrets
 from typing import Any
 
 from app.workspace import tasks
@@ -29,6 +33,7 @@ IGNORED_DIRS = (".git", REPORT_DIR, "__pycache__", ".pytest_cache")
 MAX_FILE_BYTES = 200_000
 MAX_FILES = 300
 OUTPUT_SHOWN = 8_000                           # characters of test output shown to the candidate
+VARIANT_TIMEOUT_S = 30                         # one variant's test run in run_variants()
 
 # Lists every project file with its content in one command (works the same in every runner).
 _SNAPSHOT = r"""
@@ -221,3 +226,54 @@ async def run_suite(task_id: str, files: dict[str, str], test_dirs: list[str], *
         await runner.destroy(box)
     return {"started": started.ok, "timed_out": result.timed_out, "cases": cases,
             "output": (result.stdout + result.stderr)[-OUTPUT_SHOWN:]}
+
+
+# Runs pytest once per variant, each in its own folder, and notes which runs timed out.
+_VARIANTS = r"""
+import json, os, subprocess, sys
+spec = json.load(open(sys.argv[1]))
+timed_out = {}
+for folder in spec["folders"]:
+    report = os.path.abspath(os.path.join(spec["reports"], folder + ".xml"))
+    try:
+        subprocess.run(spec["cmd"] + ["--junitxml=" + report, *spec["paths"]], cwd=os.path.join(spec["root"], folder),
+                       timeout=spec["timeout"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        timed_out[folder] = False
+    except subprocess.TimeoutExpired:
+        timed_out[folder] = True
+json.dump(timed_out, open(os.path.join(spec["reports"], "variants.json"), "w"))
+"""
+
+
+async def run_variants(task_id: str, variants: dict[str, dict[str, str]], test_paths: list[str], *, name: str,
+                       runner: Any = None) -> dict[str, dict[str, Any]]:
+    """Run the same tests on several versions of the code, in one fresh box that is deleted afterwards.
+    Each variant gets a folder with a random name, and they run in a random order, so a test can't tell
+    from where it runs which version it's looking at. Returns {variant: {"cases", "timed_out", "ran"}}."""
+    runner = runner or get_runner()
+    m = tasks.manifest(task_id)
+    folders = {v: secrets.token_hex(4) for v in variants}
+    order = list(folders.values())
+    random.SystemRandom().shuffle(order)
+    box = await _create_from_base(runner, m["stack"], name, persistent=False, timeout_s=10 * 60)
+    try:
+        files = {f"v/{folders[v]}/{p}": t for v, vf in variants.items() for p, t in vf.items()}
+        spec = {"folders": order, "root": "v", "reports": REPORT_DIR, "paths": test_paths, "timeout": VARIANT_TIMEOUT_S,
+                "cmd": [box.python if c == "python" else c for c in m["run"]["test"]]}
+        files[f"{REPORT_DIR}/variants_spec.json"] = json.dumps(spec)
+        files[f"{REPORT_DIR}/variants.py"] = _VARIANTS
+        await runner.write_files(box, files)
+        await runner.run(box, [box.python, f"{REPORT_DIR}/variants.py", f"{REPORT_DIR}/variants_spec.json"],
+                         timeout_s=min(9 * 60, len(order) * (VARIANT_TIMEOUT_S + 5) + 60))
+        try:
+            timed_out = json.loads(await runner.read_file(box, f"{REPORT_DIR}/variants.json") or "{}")
+        except ValueError:
+            timed_out = {}
+        out = {}
+        for v, folder in folders.items():
+            cases = parse_junit(await runner.read_file(box, f"{REPORT_DIR}/{folder}.xml") or "")
+            # "ran": the variant's run finished or hit its own time limit (not cut off with the whole box)
+            out[v] = {"cases": cases, "timed_out": bool(timed_out.get(folder)), "ran": folder in timed_out}
+    finally:
+        await runner.destroy(box)
+    return out

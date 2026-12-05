@@ -15,10 +15,14 @@ export default function AssistantLog({ assistant, events, t0, onJump = null, ope
   if (!assistant || (assistant.mode === 'off' && !assistant.exchanges?.length)) return null;
   const atOf = (ex) => events.find(e => e.type === 'assistant' && e.ref === ex.label)?.at_ms ?? new Date(ex.at).getTime();
   const hyps = Object.entries(assistant.hypotheses || {}).flatMap(([n, list]) => list.map(h => ({ n, ...h })));
+  // Fix, then Build: each stage has its own mode and budget.
+  const mode = assistant.stages?.length > 1
+    ? assistant.stages.map(s => `${s.stage === 'build' ? 'feature' : 'tickets'} ${s.mode}`).join(' → ')
+    : assistant.mode;
   return (
     <>
       <p className="px-4 h-9 flex items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.14em] text-cream/40 border-y border-white/[0.07]">
-        <Sparkles size={10} className="text-signal-300" /> AI assistant · {assistant.mode}
+        <Sparkles size={10} className="text-signal-300" /> AI assistant · {mode}
         <span className="ml-auto normal-case tracking-normal font-sans text-[11.5px] tabular-nums">{assistant.used ?? assistant.exchanges?.length ?? 0} of {assistant.max_messages} messages</span>
       </p>
       <div className="px-4 py-2 space-y-3 text-[12px]">
@@ -37,10 +41,10 @@ export default function AssistantLog({ assistant, events, t0, onJump = null, ope
             </summary>
             <div className="mt-1.5 ml-12 space-y-1.5 text-cream/60">
               <p className="text-[11px] text-cream/40">
-                {ex.mode}{ex.ticket ? ` · ticket ${ex.ticket}` : ''} · saw {ex.context?.open || 'no open file'}
+                {ex.mode}{ex.stage === 'build' ? ' · the feature' : ex.ticket ? ` · ticket ${ex.ticket}` : ''} · saw {ex.context?.open || 'no open file'}
                 {ex.context?.selection ? ` (${lineSpan(ex.context.selection)} selected)` : ''}
                 {ex.context?.tests ? ` · last run ${ex.context.tests.passed} of ${ex.context.tests.total} passed` : ''}
-                {ex.withheld ? ' · held back until a hypothesis' : ''}
+                {ex.withheld ? (ex.stage === 'build' ? ' · held back until their plan' : ' · held back until a hypothesis') : ''}
               </p>
               <div className="space-y-1"><RichReply text={ex.reply || ''} /></div>
               {(ex.patches || []).map((p, i) => (

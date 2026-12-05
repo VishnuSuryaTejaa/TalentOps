@@ -1,11 +1,13 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Play, Send, Flag, FilePlus2, Trash2, Loader2, CheckCircle2, XCircle, Lock, Clock, FileCode2, FileText, X, ChevronDown, ChevronRight, CircleDot, SkipForward, Sparkles } from 'lucide-react';
+import { Play, Send, Flag, FilePlus2, Trash2, Loader2, CheckCircle2, XCircle, Lock, Clock, FileCode2, FileText, X, ChevronDown, ChevronRight, CircleDot, SkipForward, Sparkles, Hammer, ClipboardList } from 'lucide-react';
 
-/* The candidate's coding workspace for the Fix stage (also used by staff practice runs).
-   `client` talks to the server: view, files, read, save, remove, tests, submit, done; every call
+/* The candidate's coding workspace for the coding stages (also used by staff practice runs): Fix, a
+   ladder of bug tickets, then Build, a small feature with a plan written first, in the same files.
+   `client` talks to the server: view, files, read, save, remove, tests, submit, done, plan; every call
    returns { result, view, stage_ended }. Files autosave every few seconds and before tests or a
    submission; a file changed elsewhere is reloaded, never overwritten. The AI assistant, when the
-   exercise has one, sits on the right (AssistantPanel). */
+   exercise has one, sits on the right (AssistantPanel). `onStage` hears the coding stage's type
+   whenever it changes (Fix to Build). */
 
 import { useRecorder } from './recorder';
 import AssistantPanel from './AssistantPanel';
@@ -30,6 +32,15 @@ const TICKET_STATE = {
   not_reached: ['Not reached', 'text-cream/30', Lock],
   locked: ['Opens after the one before', 'text-cream/35', Lock],
 };
+
+const FEATURE_STATE = {
+  done: ['Accepted', 'text-emerald-300', CheckCircle2],
+  timed_out: ['Time ran out', 'text-amber-300', SkipForward],
+  skipped: ['Not finished', 'text-cream/45', SkipForward],
+};
+const PLAN_MIN = 15;                          // the server's shortest plan (app/workspace/controller.py)
+const PLAN_MAX = 800;
+const isTestFile = (path) => /(^|\/)test_[^/]*\.py$|_test\.py$/.test(path);
 
 function Section({ title, action, children }) {
   return (
@@ -64,6 +75,77 @@ function Tickets({ tickets }) {
         );
       })}
     </ol>
+  );
+}
+
+function Feature({ feature }) {
+  if (feature.status === 'active') {
+    return (
+      <div className="mx-3 rounded-[8px] border border-brand-500/40 bg-brand-500/[0.07] px-3 py-2.5">
+        <p className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-brand-300 flex items-center gap-1.5"><Hammer size={11} /> Feature · open</p>
+        <p className="mt-1.5 text-[13px] font-medium text-cream leading-snug">{feature.title}</p>
+        <p className="mt-1.5 text-[12.5px] leading-relaxed text-cream/70 whitespace-pre-line">{feature.body}</p>
+      </div>
+    );
+  }
+  const [label, tone, Icon] = FEATURE_STATE[feature.status] || TICKET_STATE.locked;
+  return (
+    <div className="mx-3 px-3 py-2 rounded-[8px] border border-white/[0.06]">
+      <p className={`font-mono text-[9.5px] uppercase tracking-[0.12em] flex items-center gap-1.5 ${tone}`}><Icon size={11} /> Feature · {label}</p>
+      <p className="mt-1 text-[12.5px] text-cream/55 leading-snug">{feature.title}</p>
+    </div>
+  );
+}
+
+/** The candidate's plan for the feature: written before they build it, revisable, every version kept.
+    `gate`: the assistant's suggested changes wait for it. */
+function Plan({ feature, client, onResponse, disabled, gate, inputRef }) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const current = feature.plan;
+  const save = async (e) => {
+    e.preventDefault();
+    setSaving(true); setError('');
+    try {
+      onResponse(await client.plan(text));
+      setEditing(false);
+    } catch (err) { setError(err.message || String(err)); } finally { setSaving(false); }
+  };
+  return (
+    <div className="mx-3 mt-2 rounded-[8px] border border-white/[0.08] px-3 py-2.5">
+      <p className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-cream/40 flex items-center gap-1.5">
+        <ClipboardList size={11} className={current ? 'text-signal-300' : 'text-amber-300'} /> Your plan{feature.plans > 1 ? ` · version ${feature.plans}` : ''}
+      </p>
+      {current && !editing ? (
+        <div className="mt-1.5 flex items-start gap-2">
+          <p className="flex-1 text-[12.5px] leading-relaxed text-cream/80 border-l-2 border-signal-300/40 pl-2.5 whitespace-pre-line">{current}</p>
+          {!disabled && <button type="button" onClick={() => { setText(current); setEditing(true); }} className="font-mono text-[10px] uppercase tracking-[0.12em] text-cream/40 hover:text-cream">Revise</button>}
+        </div>
+      ) : disabled ? (
+        <p className="mt-1.5 text-[12px] text-cream/40">No plan written.</p>
+      ) : (
+        <form onSubmit={save} className="mt-1.5">
+          <p className="text-[11.5px] leading-relaxed text-cream/45">
+            Before you start: a few lines on what you’ll change, where, and how you’ll test it. You can revise it as you go.
+            {gate ? ' The assistant’s suggested changes unlock once it’s saved.' : ''}
+          </p>
+          <textarea ref={inputRef} value={text} onChange={e => setText(e.target.value)} rows={4} maxLength={PLAN_MAX} disabled={saving}
+            placeholder={'1. Add …\n2. Change …\n3. Test …'} aria-label="Your plan for the feature"
+            className="mt-2 w-full resize-y bg-black/30 border border-white/10 focus:border-signal-300/50 rounded-[6px] px-2.5 py-1.5 text-[12.5px] leading-relaxed text-cream placeholder:text-cream/25 outline-none" />
+          {error && <p className="mt-1 text-[11.5px] text-rose-300">{error}</p>}
+          <div className="mt-1.5 flex items-center gap-2">
+            <button type="submit" disabled={saving || text.trim().length < PLAN_MIN}
+              className="h-7 px-2.5 inline-flex items-center gap-1.5 border border-signal-300/40 hover:border-signal-300/70 text-signal-100 font-mono text-[10px] uppercase tracking-[0.12em] disabled:opacity-40">
+              {saving ? <Loader2 size={12} className="animate-spin" /> : <CheckCircle2 size={12} />} Save plan
+            </button>
+            {editing && <button type="button" onClick={() => setEditing(false)} className="font-mono text-[10px] uppercase tracking-[0.12em] text-cream/40 hover:text-cream">Cancel</button>}
+            <span className="ml-auto text-[11px] tabular-nums text-cream/30">{text.length}/{PLAN_MAX}</span>
+          </div>
+        </form>
+      )}
+    </div>
   );
 }
 
@@ -135,7 +217,7 @@ function TestsPanel({ tests, running }) {
   );
 }
 
-export default function WorkspaceView({ client, onEnded, endedLabel = 'The coding exercise has ended.', endedActions = null, endedDetails = null, readOnly = false }) {
+export default function WorkspaceView({ client, onEnded, onStage, endedLabel = 'The coding exercise has ended.', endedActions = null, endedDetails = null, readOnly = false }) {
   const [view, setView] = useState(null);
   const [files, setFiles] = useState([]);
   const [tabs, setTabs] = useState([]);
@@ -154,6 +236,16 @@ export default function WorkspaceView({ client, onEnded, endedLabel = 'The codin
   const editorRef = useRef(null);
   const fromAssistant = useRef(false);        // the edit being made is a suggested change the candidate applied
   const [showAssistant, setShowAssistant] = useState(() => !!window.matchMedia?.(WIDE).matches);
+  const planRef = useRef(null);
+  const [buildBanner, setBuildBanner] = useState(false);     // Build has just started after Fix
+  const stageType = view?.stage?.type;
+  const lastStage = useRef(null);
+  useEffect(() => {
+    if (!stageType) return;
+    if (lastStage.current === 'fix' && stageType === 'build') setBuildBanner(true);
+    if (lastStage.current !== stageType) onStage?.(stageType);
+    lastStage.current = stageType;
+  }, [stageType]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const apply = useCallback((res) => {
     if (res?.view) {
@@ -273,8 +365,26 @@ export default function WorkspaceView({ client, onEnded, endedLabel = 'The codin
     if (res?.result) setNotice({ tone: res.result.fixed ? 'success' : 'error', text: res.result.message });
     await refreshFiles();
   });
+  const submitFeature = () => {
+    if (!view?.feature?.plan) {
+      setNotice({ tone: 'warning', text: 'Write your plan first: a few lines on what you’ll change and how you’ll test it.' });
+      planRef.current?.focus();
+      return;
+    }
+    const wroteTest = files.some(f => isTestFile(f.path) && f.changed)
+      || Object.entries(docs.current).some(([p, d]) => isTestFile(p) && d.text !== d.saved);
+    if (!wroteTest && !window.confirm('You haven’t added or changed a test yet. Submit the feature anyway?')) return;
+    act('submit', async () => {
+      setNotice(null);
+      const res = apply(await client.submit());
+      if (res?.result) setNotice({ tone: res.result.accepted ? 'success' : 'error', text: res.result.message });
+      await refreshFiles();
+    });
+  };
   const finish = () => {
-    if (!window.confirm('End the coding exercise now? You can’t come back to it.')) return;
+    const toFeature = view?.stage?.next === 'build';
+    if (!window.confirm(toFeature ? 'Move on to the feature now? You can’t come back to the tickets.'
+      : 'End the coding exercise now? You can’t come back to it.')) return;
     act('done', async () => { apply(await client.done()); });
   };
   const newFile = async () => {
@@ -380,6 +490,10 @@ export default function WorkspaceView({ client, onEnded, endedLabel = 'The codin
   const assistantOn = !readOnly && assistant && assistant.mode !== 'off';
 
   const activeTicket = view?.tickets?.find(t => t.status === 'active');
+  const feature = view?.feature;
+  const building = stageType === 'build';
+  const twoParts = Boolean(view?.tickets?.length) && Boolean(feature || view?.stage?.next === 'build');
+  const toFeature = view?.stage?.next === 'build';
   const locked = readOnly || ended;
   const low = remaining != null && remaining <= 120 && view?.stage?.active;
 
@@ -387,9 +501,10 @@ export default function WorkspaceView({ client, onEnded, endedLabel = 'The codin
     <div className="relative flex-1 min-h-0 flex flex-col bg-ink text-cream">
       <div className="flex items-center gap-3 px-4 h-12 border-b border-white/[0.07] shrink-0">
         <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-signal-300 shrink-0">Coding exercise</span>
+        {twoParts && <span className="hidden md:inline font-mono text-[10px] uppercase tracking-[0.14em] text-cream/55 shrink-0">Part {building ? 2 : 1} of 2 · {building ? 'Build a feature' : 'Bug tickets'}</span>}
         <span className="hidden sm:inline text-[13px] text-cream/75 truncate">{view?.task?.title}</span>
-        {activeTicket && <span className="hidden md:inline font-mono text-[10px] uppercase tracking-[0.14em] text-cream/45">Ticket {activeTicket.n} of {view.tickets.length}</span>}
-        <span className={`ml-auto inline-flex items-center gap-1.5 font-mono text-[12.5px] tabular-nums ${low ? 'text-amber-300' : 'text-cream/80'}`} title="Time left in the coding exercise"><Clock size={12} className="text-cream/40" />{clock(remaining)}</span>
+        {activeTicket && !building && <span className="hidden md:inline font-mono text-[10px] uppercase tracking-[0.14em] text-cream/45">Ticket {activeTicket.n} of {view.tickets.length}</span>}
+        <span className={`ml-auto inline-flex items-center gap-1.5 font-mono text-[12.5px] tabular-nums ${low ? 'text-amber-300' : 'text-cream/80'}`} title={twoParts ? 'Time left in this part' : 'Time left in the coding exercise'}><Clock size={12} className="text-cream/40" />{clock(remaining)}</span>
         {assistantOn && (
           <button type="button" onClick={() => setShowAssistant(v => !v)} aria-pressed={showAssistant} title="The AI assistant: its rules are in the panel"
             className={`h-8 px-3 inline-flex items-center gap-1.5 border font-mono text-[10.5px] uppercase tracking-[0.12em] ${showAssistant ? 'border-signal-300/50 text-signal-100 bg-signal-300/[0.07]' : 'border-white/15 hover:border-white/35 text-cream/70'}`}>
@@ -400,13 +515,14 @@ export default function WorkspaceView({ client, onEnded, endedLabel = 'The codin
           className="h-8 px-3 inline-flex items-center gap-1.5 border border-white/15 hover:border-white/35 font-mono text-[10.5px] uppercase tracking-[0.12em] disabled:opacity-40">
           {busy === 'tests' ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />} Run tests <kbd className="hidden lg:inline text-cream/35 normal-case">⌘↵</kbd>
         </button>
-        <button type="button" onClick={submitFix} disabled={locked || !!busy || !activeTicket}
+        <button type="button" onClick={building ? submitFeature : submitFix}
+          disabled={locked || !!busy || (building ? feature?.status !== 'active' : !activeTicket)}
           className="h-8 px-3 inline-flex items-center gap-1.5 bg-brand-500 hover:bg-brand-400 text-white font-mono text-[10.5px] uppercase tracking-[0.12em] disabled:opacity-40">
-          {busy === 'submit' ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />} Submit fix
+          {busy === 'submit' ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />} {building ? 'Submit feature' : 'Submit fix'}
         </button>
-        <button type="button" onClick={finish} disabled={locked || !!busy}
+        <button type="button" onClick={finish} disabled={locked || !!busy} title={toFeature ? 'Leave the tickets and move on to the feature' : 'End the coding exercise'}
           className="h-8 px-3 hidden sm:inline-flex items-center gap-1.5 border border-white/15 hover:border-white/35 text-cream/70 font-mono text-[10.5px] uppercase tracking-[0.12em] disabled:opacity-40">
-          <Flag size={13} /> I'm done
+          {toFeature ? <><SkipForward size={13} /> On to the feature</> : <><Flag size={13} /> I'm done</>}
         </button>
       </div>
 
@@ -417,15 +533,38 @@ export default function WorkspaceView({ client, onEnded, endedLabel = 'The codin
           <button type="button" aria-label="Dismiss" onClick={() => setNotice(null)} className="text-current/70 hover:text-current"><X size={14} /></button>
         </div>
       )}
+      {buildBanner && building && !ended && (
+        <div role="status" className="flex items-start gap-2 px-4 py-2.5 text-[13px] border-b bg-brand-500/10 border-brand-400/25 text-cream/85">
+          <Hammer size={15} className="mt-0.5 shrink-0 text-brand-300" />
+          <span className="flex-1"><span className="font-medium text-cream">Part 2: build a feature.</span> Its ticket is on the left. Write a short plan first, then build it and add tests for it.
+            {' '}This part has {view.stage.minutes} minutes{assistantOn ? ', and the assistant has a fresh set of messages for it' : ''}.</span>
+          <button type="button" aria-label="Dismiss" onClick={() => setBuildBanner(false)} className="text-cream/60 hover:text-cream"><X size={14} /></button>
+        </div>
+      )}
 
       <div className={`relative flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[290px_1fr] ${assistantOn && showAssistant ? 'xl:grid-cols-[270px_1fr_380px]' : ''}`}>
         <aside className="min-h-0 overflow-y-auto border-b md:border-b-0 md:border-r border-white/[0.07] max-h-[40vh] md:max-h-none">
-          <Section title="Tickets">{view ? <Tickets tickets={view.tickets} /> : <p className="px-4 text-[12.5px] text-cream/40">Loading…</p>}</Section>
+          {!view && <Section title="Tickets"><p className="px-4 text-[12.5px] text-cream/40">Loading…</p></Section>}
+          {feature && (
+            <Section title="Feature">
+              <Feature feature={feature} />
+              <Plan key={feature.n} feature={feature} client={client} onResponse={apply} disabled={locked || !building}
+                gate={assistantOn && assistant.plan_gate} inputRef={planRef} />
+            </Section>
+          )}
+          {view?.tickets?.length > 0 && (
+            <Section title={feature ? 'Bug tickets' : 'Tickets'}>
+              <Tickets tickets={view.tickets} />
+              {toFeature && <p className="px-4 pt-2 text-[11.5px] text-cream/40">After the tickets: a small feature to build.</p>}
+            </Section>
+          )}
           <Section title="Files" action={!locked && <button type="button" onClick={newFile} aria-label="New file" className="hover:text-cream"><FilePlus2 size={13} /></button>}>
             <FileTree files={files} active={active} dirty={dirty} onOpen={p => openFile(p).catch(fail)} onDelete={deleteFile} disabled={locked} />
           </Section>
           <p className="px-4 py-3 text-[11.5px] leading-relaxed text-cream/40">
-            Reproduce the problem, find the cause, and fix it. Adding a test for it is a good idea. Submit fix checks the ticket with tests you can't see.
+            {building
+              ? 'Plan it, build it, and add tests for it: how well your tests catch mistakes is part of the work. Submit feature checks it against the ticket with tests you can’t see.'
+              : 'Reproduce the problem, find the cause, and fix it. Adding a test for it is a good idea. Submit fix checks the ticket with tests you can’t see.'}
           </p>
         </aside>
 
@@ -468,6 +607,7 @@ export default function WorkspaceView({ client, onEnded, endedLabel = 'The codin
             {endedDetails ? <div className="mt-5">{endedDetails}</div> : (
               <ul className="mt-5 space-y-1 text-[13px] text-cream/65">
                 {(view?.tickets || []).map(t => <li key={t.n}>Ticket {t.n}: {t.status === 'done' ? 'fixed' : (TICKET_STATE[t.status]?.[0] || t.status).toLowerCase()}</li>)}
+                {view?.feature && <li>The feature: {(FEATURE_STATE[view.feature.status]?.[0] || view.feature.status).toLowerCase()}</li>}
               </ul>
             )}
             {endedActions && <div className="mt-6 flex justify-center gap-2">{endedActions}</div>}

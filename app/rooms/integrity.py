@@ -238,7 +238,8 @@ def assistant_texts(exchanges: list[dict[str, Any]]) -> list[tuple[int, str]]:
 
 
 def coding_inputs(fix: dict[str, Any]) -> tuple[dict[str, str], list[str]]:
-    """The coding stage's starting files and the tickets' text."""
+    """The coding stages' starting files, and the text the workspace showed them: the tickets, the
+    feature's ticket and their own plans for it."""
     from app.workspace import tasks
     start = tasks.workspace_files(fix["task_id"], [t["bug"] for t in fix["tickets"]], require_validated=False)
     bugs = {b["id"]: b for b in tasks.manifest(fix["task_id"]).get("bugs") or []}
@@ -246,10 +247,24 @@ def coding_inputs(fix: dict[str, Any]) -> tuple[dict[str, str], list[str]]:
     for t in fix["tickets"]:
         ticket = (bugs.get(t["bug"]) or {}).get("ticket") or {}
         tickets.append(f"{ticket.get('title', '')}\n{ticket.get('body', '')}")
+    feature = fix.get("feature")
+    if feature:
+        shown = tasks.feature_ticket(fix["task_id"], feature["id"])
+        tickets.append(f"{shown['title']}\n{shown['body']}")
+        tickets += [p["text"] for p in feature.get("plans") or [] if p.get("text")]
     return start, tickets
 
 
 # ── rules ────────────────────────────────────────────────────────────────────
+
+WORK_TYPES = ("fix", "build")                  # the coding stages: one workspace, one window
+
+
+def _stage_at(stages: list[dict[str, Any]], ms: int | None, default: str = "fix") -> str:
+    """The type of the stage running at a moment."""
+    found = next((s["type"] for s in stages if ms is not None and s["from"] <= ms <= s["to"]), None)
+    return found or default
+
 
 def _stages(flow: dict[str, Any] | None, end_ms: int) -> list[dict[str, Any]]:
     out = []
@@ -312,7 +327,7 @@ def _away(room_events, stages, transcript, end_ms, live) -> list[dict[str, Any]]
         if total < AWAY_FLAG_MS:
             continue
         severity = "medium" if longest >= AWAY_LONG_MS or total >= AWAY_TOTAL_MS else "low"
-        coding = stage["type"] == "fix"
+        coding = stage["type"] in WORK_TYPES
         items = [{"at_ms": a, "ms": b - a, "text": f"{duration(b - a)} away" + (" so far" if open_ and live else ""),
                   **({} if coding else {"turn": _question_at(transcript, a)})} for a, b, open_ in spans]
         flags.append({"id": f"away-{stage['type']}", "type": "away", "severity": severity, "stage": stage["type"],
@@ -324,10 +339,12 @@ def _away(room_events, stages, transcript, end_ms, live) -> list[dict[str, Any]]
 
 
 def _fullscreen(room_events, stages) -> tuple[list[dict[str, Any]], str | None]:
-    """Spans out of full screen in the coding stage, after they first entered it; and how full screen went."""
-    fix = next((s for s in stages if s["type"] == "fix"), None)
-    if fix is None:
+    """Spans out of full screen in the coding stages (from the start of the first to the end of the last),
+    after they first entered it; and how full screen went."""
+    work = [s for s in stages if s["type"] in WORK_TYPES]
+    if not work:
         return [], None
+    fix = {"from": work[0]["from"], "to": work[-1]["to"]}
     states = [(e["at_ms"], e["state"]) for e in room_events
               if e.get("type") == "fullscreen" and fix["from"] - 5_000 <= e["at_ms"] <= fix["to"]]
     if not states:
@@ -350,7 +367,7 @@ def _fullscreen(room_events, stages) -> tuple[list[dict[str, Any]], str | None]:
         return [], "used"
     total = sum(b - a for a, b in spans)
     return [{"id": "fullscreen", "type": "fullscreen", "severity": "medium" if total >= FULLSCREEN_MEDIUM_MS else "low",
-             "stage": "fix", "title": "Left full screen during the coding exercise",
+             "stage": _stage_at(work, spans[0][0]), "title": "Left full screen during the coding exercise",
              "summary": f"{_times(len(spans)).capitalize()}, {duration(total)} out of full screen in all",
              "detail": "The workspace was covered until they returned; the timer kept running.",
              "items": [{"at_ms": a, "ms": b - a, "text": f"{duration(b - a)} out of full screen"} for a, b in spans],
@@ -384,15 +401,16 @@ def _screen(room_events, end_ms) -> tuple[list[dict[str, Any]], str]:
              "count": len(spans)}], "checked"
 
 
-def _editor(ws: dict[str, list[dict[str, Any]]] | None) -> list[dict[str, Any]]:
+def _editor(ws: dict[str, list[dict[str, Any]]] | None, stages: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     if not ws:
         return []
+    work = [s for s in stages or [] if s["type"] in WORK_TYPES]
     flags = []
     outside = [p for p in ws["pastes"] if p["source"] == "outside" and p["chars"] >= PASTE_MIN_CHARS]
     if outside:
         big = max(outside, key=lambda p: p["chars"])
         severity = "medium" if any(p["chars"] >= PASTE_FLAG_CHARS or p["lines"] >= PASTE_FLAG_LINES for p in outside) else "low"
-        flags.append({"id": "paste", "type": "paste", "severity": severity, "stage": "fix",
+        flags.append({"id": "paste", "type": "paste", "severity": severity, "stage": _stage_at(work, outside[0]["at_ms"]),
                       "title": "Pasted text from outside the workspace",
                       "summary": f"{_n(len(outside), 'paste')}, {sum(p['chars'] for p in outside)} characters in all; the largest "
                                  f"{_n(big['lines'], 'line')} into {big['path']}",
@@ -407,7 +425,8 @@ def _editor(ws: dict[str, list[dict[str, Any]]] | None) -> list[dict[str, Any]]:
         items = [{"at_ms": a["at_ms"], "file": a["path"], "text": f"{a['chars']} characters appeared at once in {a['path']}"} for a in appeared] + \
                 [{"at_ms": b["at_ms"], "file": b["path"], "ms": b["to_ms"] - b["at_ms"],
                   "text": f"{b['chars']} characters typed in {duration(max(1000, b['to_ms'] - b['at_ms']))} in {b['path']}"} for b in bursts]
-        flags.append({"id": "typing", "type": "typing", "severity": "medium", "stage": "fix",
+        first = min([a["at_ms"] for a in appeared] + [b["at_ms"] for b in bursts])
+        flags.append({"id": "typing", "type": "typing", "severity": "medium", "stage": _stage_at(work, first),
                       "title": "Text that arrived faster than typing",
                       "summary": "; ".join(parts)[:1].upper() + "; ".join(parts)[1:],
                       "detail": "Auto-typing tools and text dragged in from elsewhere look like this.",
@@ -483,7 +502,7 @@ def build(*, flow: dict[str, Any] | None, transcript: list[dict[str, Any]] | Non
     full, fullscreen = _fullscreen(room_events, stages)
     screen_flags, screen = _screen(room_events, end_ms)
     typed_flags, typed = _typed(transcript)
-    flags = [*_gap(detailed), *away, *full, *screen_flags, *_editor(ws), *typed_flags]
+    flags = [*_gap(detailed), *away, *full, *screen_flags, *_editor(ws, stages), *typed_flags]
     for f in flags:
         f["more"] = max(0, len(f["items"]) - LISTED)
         f["items"] = f["items"][:LISTED]
@@ -545,7 +564,8 @@ async def report(room_id: str) -> dict[str, Any]:
     out = build(flow=session.get("stages"), transcript=session.get("transcript"), room_events=room_events,
                 ws=ws, detailed=detailed, end_ms=end_ms)
     summary = _merge(out["flags"], _reviews(room_id))
-    began = next((_ms(s.get("started_at")) for s in (session.get("stages") or {}).get("stages") or [] if s.get("type") == "fix"), None)
+    began = next((_ms(s.get("started_at")) for s in (session.get("stages") or {}).get("stages") or []
+                  if s.get("type") in WORK_TYPES and s.get("started_at")), None)
     return {**out, "summary": summary, "live": live, "fix_began_ms": began,
             "rules": {"away_flag_s": AWAY_FLAG_MS // 1000, "away_long_s": AWAY_LONG_MS // 1000,
                       "paste_min_chars": PASTE_MIN_CHARS, "paste_flag_chars": PASTE_FLAG_CHARS,

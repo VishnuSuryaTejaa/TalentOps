@@ -57,9 +57,17 @@ function turnLabel(t, ...rest) {
   return baseTurnLabel(t, ...rest) + (t.speaker === 'candidate' && t.mode === 'typed' ? ' · typed' : '');
 }
 
-function baseTurnLabel(t, firstOfTurn, name, total, defendTotal) {
+function baseTurnLabel(t, firstOfTurn, name, total, defendTotal, readIds = []) {
   if (t.stage === 'close') return t.speaker === 'candidate' ? `${name} · their question` : 'Interviewer · their questions';
   if (t.stage === 'fix') return t.speaker === 'candidate' ? `${name} · during the coding exercise` : 'Interviewer · coding exercise';
+  if (t.stage === 'read') {
+    // Numbered by position, as in the Read panel and the report ("R1" is the first question Read asked).
+    const pos = readIds.indexOf(t.read_q);
+    const rq = pos >= 0 ? `R${pos + 1}` : t.read_q || '';
+    if (t.speaker === 'candidate') return `${name} · answer about the code${rq ? ` · ${rq}` : ''}`;
+    if (t.kind === 'follow_up') return `Interviewer · follow-up on ${rq}${FOLLOW_UP_REASON[t.reason] ? ` · ${FOLLOW_UP_REASON[t.reason]}` : ''}`;
+    return `Interviewer · about the code · ${rq}${readIds.length ? ` of ${readIds.length}` : ''}`;
+  }
   if (t.stage === 'defend') {
     if (t.speaker === 'candidate') return `${name} · answer about their work${t.probe ? ` · ${t.probe}` : ''}`;
     if (t.kind === 'follow_up') return `Interviewer · follow-up on ${t.probe}${FOLLOW_UP_REASON[t.reason] ? ` · ${FOLLOW_UP_REASON[t.reason]}` : ''}`;
@@ -203,13 +211,55 @@ function StageStrip({ stages, template, elapsed }) {
   );
 }
 
-// The coding stage for observers: which bug is behind each ticket, and what the candidate has done.
+// The Read stage for observers: the questions about the code, the files each points at, what a strong answer
+// covers, and how far the interviewer has got. The candidate reads the code without AI and talks it through.
+function ReadPanel({ read }) {
+  if (!read?.questions?.length) return null;
+  const index = read.index || 0;
+  return (
+    <div className="mt-5 border-t border-white/[0.08] pt-4">
+      <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-cream/40 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span>Reading the code</span>
+        <span className="normal-case tracking-normal font-sans text-[11.5px] text-cream/45">Read only, no AI. They explain what they see.</span>
+      </p>
+      <ol className="mt-3 space-y-2">
+        {read.questions.map((rq, i) => {
+          const current = read.active && i === index;
+          const done = i < index || (!read.active && i === index && rq.answers > 0);
+          const missed = !read.active && !done ? (i === index ? 'not answered' : 'not reached') : '';
+          const followUps = (read.decisions || []).filter(d => d.read_q === rq.id && d.action === 'follow_up').length;
+          return (
+            <li key={rq.id} className={`grid grid-cols-[20px_34px_1fr] gap-2 items-start text-[12.5px] ${current ? 'text-cream' : done ? 'text-cream/45' : 'text-cream/60'}`}>
+              <span className="pt-[3px]">{done ? <Check size={12} className="text-emerald-400" /> : current ? <span className="block w-2 h-2 mt-[3px] rounded-full bg-brand-500 animate-pulse" /> : <span className="block w-2 h-2 mt-[3px] rounded-full border border-cream/25" />}</span>
+              <span className="font-mono text-[10.5px] pt-[2px]">R{i + 1}</span>
+              <span className="min-w-0">
+                <span className={current ? '' : 'line-clamp-1'}>{rq.text}</span>
+                <span className="block font-mono text-[10px] text-cream/35 mt-0.5">
+                  {rq.files?.length ? rq.files.join(' · ') : 'the whole service'}
+                  {followUps ? ` · ${followUps} follow-up${followUps > 1 ? 's' : ''}` : ''}{missed ? ` · ${missed}` : ''}
+                </span>
+                {current && rq.looks_for?.length > 0 && <span className="block mt-1.5 text-[12px] text-cream/55">A strong answer covers: {rq.looks_for.join('; ')}</span>}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
+// The coding stages for observers: which bug is behind each ticket, the feature and its plan, and what the
+// candidate has done.
 const TICKET_LABEL = { active: 'working on it', done: 'fixed', timed_out: 'time box ended', skipped: 'not finished', not_reached: 'not reached', locked: 'not open yet' };
+const FEATURE_LABEL = { ...TICKET_LABEL, active: 'building it', done: 'accepted', timed_out: 'time ran out' };
+const checkVerdict = r => r.accepted ? 'accepted' : r.started === false ? 'the service didn’t start' : `${r.checks} of ${r.of} checks pass`;
 function FixPanel({ fix }) {
   if (!fix) return null;
   const tests = fix.runs.filter(r => r.kind === 'tests');
-  const submits = fix.runs.filter(r => r.kind === 'submit');
+  const submits = fix.runs.filter(r => r.kind === 'submit' && r.feature == null);
+  const checks = fix.runs.filter(r => r.kind === 'submit' && r.feature != null);
   const last = tests[tests.length - 1];
+  const feature = fix.feature;
   return (
     <div className="mt-5 border-t border-white/[0.08] pt-4">
       <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-cream/40 flex flex-wrap gap-x-3">
@@ -223,7 +273,17 @@ function FixPanel({ fix }) {
             <span className={`font-mono text-[9.5px] uppercase tracking-[0.1em] pt-[3px] ${t.status === 'done' ? 'text-emerald-300' : t.status === 'active' ? 'text-signal-300' : 'text-cream/40'}`}>{TICKET_LABEL[t.status] || t.status}</span>
           </li>
         ))}
+        {feature && (
+          <li className="grid grid-cols-[34px_1fr_auto] gap-2 text-[12.5px] items-start">
+            <span className="font-mono text-[10.5px] text-cream/40 pt-[2px]">F</span>
+            <span className={feature.status === 'active' ? 'text-cream' : 'text-cream/60'}>{feature.title || 'The feature'}<span className="block font-mono text-[9.5px] uppercase tracking-[0.1em] text-cream/35 mt-0.5">Feature · {checks.length ? `checked ${checks.length}× · last: ${checkVerdict(checks[checks.length - 1])}` : 'not checked yet'}</span></span>
+            <span className={`font-mono text-[9.5px] uppercase tracking-[0.1em] pt-[3px] ${feature.status === 'done' ? 'text-emerald-300' : feature.status === 'active' ? 'text-signal-300' : 'text-cream/40'}`}>{FEATURE_LABEL[feature.status] || feature.status}</span>
+          </li>
+        )}
       </ol>
+      {feature && (feature.plan
+        ? <p className="mt-2 text-[12px] text-cream/60 whitespace-pre-line"><span className="font-mono text-[10.5px] text-cream/35 mr-1.5">Plan{feature.plans > 1 ? ` · version ${feature.plans}` : ''}</span>{feature.plan}</p>
+        : feature.status === 'active' && <p className="mt-2 text-[12px] text-cream/45">No plan yet. The assistant waits for it, and so does the feature check.</p>)}
       <p className="mt-3 text-[12px] text-cream/50">
         {tests.length ? `Ran the tests ${tests.length === 1 ? 'once' : tests.length === 2 ? 'twice' : `${tests.length} times`}` : 'No test runs yet'}{last ?` (last: ${last.passed} of ${last.total} passed)` : ''} · submitted {submits.length} fix{submits.length === 1 ? '' : 'es'}{submits.some(r => r.regressions) ? ' · one broke something else' : ''}
         {fix.final?.changed?.length ? ` · changed ${fix.final.changed.join(', ')}` : ''}
@@ -238,7 +298,7 @@ function FixPanel({ fix }) {
 
 // The Defend stage for observers: the questions planned from the record of the candidate's own work, the
 // facts each one cites (the candidate never sees the record), and how far the interviewer has got.
-const PROBE_KIND = { work: 'their code', testing: 'testing', assistant: 'AI assistant', process: 'how they worked', scenario: 'judgment scenario' };
+const PROBE_KIND = { work: 'their code', build: 'the feature', testing: 'testing', assistant: 'AI assistant', process: 'how they worked', scenario: 'judgment scenario' };
 function DefendPanel({ defend }) {
   if (!defend?.probes?.length) return null;
   const names = defend.competency_names || {};
@@ -421,16 +481,21 @@ export default function InterviewMonitor({ roomId }) {
   const assessmentByTurn = Object.fromEntries((data?.session?.assessments || []).map(a => [a.turn, a]));
   const kitMode = plan.length > 0;
   const inClose = data?.session?.stage?.type === 'close';
-  const inFix = data?.session?.stage?.type === 'fix';
+  const inFix = ['fix', 'build'].includes(data?.session?.stage?.type);          // either coding stage
+  const inRead = data?.session?.stage?.type === 'read';
   const inDefend = data?.session?.stage?.type === 'defend';
   const defend = data?.session?.defend;
   const defendN = defend?.probes?.length || 0;
+  const read = data?.session?.read;
+  const readN = read?.questions?.length || 0;
+  const readIds = (read?.questions || []).map(q => q.id);
   // While the coding stage hands over, the interviewer is planning its questions about the candidate's work.
   const planning = inFix && data?.session?.thinking_about === 'next_stage';
   const started = data?.session?.state && data.session.state !== 'NOT_STARTED';
   const q = kitMode ? (started ? (data.session.plan_index || 0) + 1 : 0) : (data?.session?.turn || 0);
   const maxQ = kitMode ? plan.length : (data?.session?.max_questions || 0);
-  const progress = inDefend && defendN ? { label: 'Work', q: (defend.index || 0) + 1, max: defendN } : { label: 'Q', q, max: maxQ };
+  const progress = inDefend && defendN ? { label: 'Work', q: (defend.index || 0) + 1, max: defendN }
+    : inRead && readN ? { label: 'Read', q: Math.min((read.index || 0) + 1, readN), max: readN } : { label: 'Q', q, max: maxQ };
   // Note ideas that target competencies with no evidence yet (must-haves first).
   const gapSuggestions = started && !['COMPLETED', 'CANCELLED'].includes(data?.status)
     ? [...coverageRows].filter(r => r.level === 'none').sort((x, y) => Number(y.must_have) - Number(x.must_have)).slice(0, 2)
@@ -439,15 +504,19 @@ export default function InterviewMonitor({ roomId }) {
   // The coding stage mirrored from the candidate's workspace (build item 16): a tab beside the transcript
   // while the interview is live, in front while they code.
   const stageList = data?.session?.stages;
-  const fixStage = (stageList || []).find(s => s.type === 'fix');
+  const workStages = useMemo(() => (stageList || []).filter(s => s.type === 'fix' || s.type === 'build'), [stageList]);
+  const fixStage = workStages.find(s => s.started_at) || workStages[0];
   const defendAhead = (stageList || []).some(s => s.type === 'defend' && s.status === 'pending');
   const hasCode = live && Boolean(data?.session?.fix);
   const stageId = data?.session?.stage?.id;
   const tab = hasCode ? (picked.stage === stageId && picked.tab) || (inFix ? 'code' : 'transcript') : 'transcript';
   const { mirror, error: mirrorError } = useLiveWorkspace(roomId, { on: tab === 'code', live: inFix });
   const stageLog = data?.session?.stage_log;
-  const fixId = fixStage?.id;
-  const fixLog = useMemo(() => (stageLog || []).filter(entry => entry.stage === fixId), [stageLog, fixId]);
+  const workIds = workStages.map(s => s.id).join(' ');
+  const fixLog = useMemo(() => {
+    const ids = new Set(workIds.split(' '));
+    return (stageLog || []).filter(entry => ids.has(entry.stage));
+  }, [stageLog, workIds]);
   // Switching between their code and the transcript, or the coding stage starting or ending: the chosen
   // view right below the details, the transcript at its latest line. Only the column scrolls (on narrow
   // screens, the page): the page frame hides its overflow but could still be scrolled.
@@ -525,7 +594,7 @@ export default function InterviewMonitor({ roomId }) {
               {[
                 ['Scheduled', when(data.slot_iso) || 'Any time'],
                 ['Length', `${data.length_minutes || data.duration_minutes} min${data.accommodations?.extra_time ? ', with extra time' : ''}`],
-                kitMode ? ['Questions', live ? (inDefend && defendN ? `${progress.q} of ${defendN} about their work` : `${q} of ${maxQ}`) : started ? `${data.session.answered} answers` : `${maxQ} planned`] : ['Answered', `${data.session.answered} of ${maxQ}`],
+                kitMode ? ['Questions', live ? (inDefend && defendN ? `${progress.q} of ${defendN} about their work` : inRead && readN ? `${progress.q} of ${readN} about the code` : `${q} of ${maxQ}`) : started ? `${data.session.answered} answers` : `${maxQ} planned`] : ['Answered', `${data.session.answered} of ${maxQ}`],
                 ['Last activity', live ? ago(data.session.last_activity, now) : ended ? 'Ended' : 'Not started'],
               ].map(([k, v]) => (
                 <div key={k} className="pr-3">
@@ -537,10 +606,11 @@ export default function InterviewMonitor({ roomId }) {
             <SetupLine accommodations={data.accommodations} preflight={data.preflight} answerMode={data.session.answer_mode}
               typedReason={data.session.typed_reason} typedAnswers={transcript.filter(t => t.speaker === 'candidate' && t.mode === 'typed').length} />
             <StageStrip stages={data.session.stages} template={data.session.template} elapsed={(now - fetchedAt) / 1000} />
+            <ReadPanel read={read} />
             <FixPanel fix={data.session.fix} />
             <DefendPanel defend={defend} />
             <IntegrityLive report={integrity} />
-            <PlanList plan={plan} index={inClose || inFix || inDefend ? plan.length : (data.session.plan_index || 0) + (ended ? 1 : 0)} started={started} kind={data.session.current_kind}
+            <PlanList plan={plan} index={inClose || inRead || inFix || inDefend ? plan.length : (data.session.plan_index || 0) + (ended ? 1 : 0)} started={started} kind={data.session.current_kind}
               followUps={data.session.follow_ups_used || 0} kit={data.kit} />
           </div>
 
@@ -578,7 +648,7 @@ export default function InterviewMonitor({ roomId }) {
                 return (
                   <li key={i} className="animate-fade-in max-w-[820px]">
                     <p className={`font-mono text-[9.5px] uppercase tracking-[0.14em] ${t.speaker === 'candidate' ? 'text-brand-400' : 'text-signal-300'}`}>
-                      {turnLabel(t, firstOfTurn, data.candidate_name.split(' ')[0], maxQ, defendN)}
+                      {turnLabel(t, firstOfTurn, data.candidate_name.split(' ')[0], maxQ, defendN, readIds)}
                     </p>
                     <p className={`mt-1.5 text-[15px] leading-relaxed ${t.speaker === 'candidate' ? 'text-cream/75 pl-4 border-l border-brand-500/40' : 'text-cream'}`}>{t.text}</p>
                     {t.speaker === 'candidate' && <div className="pl-4"><AnswerEvidence a={assessmentByTurn[t.turn]} /></div>}
@@ -594,7 +664,7 @@ export default function InterviewMonitor({ roomId }) {
                 <li className="flex items-center gap-2.5 font-mono text-[10.5px] uppercase tracking-[0.14em] text-cream/45">
                   {data.session.thinking
                     ? <><Loader2 size={13} className="animate-spin text-signal-300" /> {planning ? 'Interviewer is preparing questions about their work' : inFix ? 'The coding workspace is busy (tests or a check)' : inClose ? 'Interviewer is replying' : kitMode ? 'Interviewer is deciding: follow up or move on' : `Interviewer is preparing question ${q + 1}`}{pending.length ? ` · using ${pending.length} note${pending.length > 1 ? 's' : ''}` : ''}</>
-                    : <><span className="flex gap-1">{[0, 1, 2].map(k => <span key={k} className="w-1.5 h-1.5 bg-brand-400 animate-blink" style={{ animationDelay: `${k * 0.2}s` }} />)}</span> {inFix ? `${data.candidate_name.split(' ')[0]} is working on the coding exercise` : inDefend && defendN ? `Waiting for ${data.candidate_name.split(' ')[0]}'s answer to ${data.session.current_kind === 'follow_up' ? 'the follow-up on ' : ''}${defend.probes[Math.min(defend.index || 0, defendN - 1)].id}` : inClose ? `Waiting for ${data.candidate_name.split(' ')[0]}: their questions for you (not scored)` : <>Waiting for {data.candidate_name.split(' ')[0]}'s answer to {kitMode && data.session.current_kind === 'follow_up' ? `the follow-up on question ${q}` : `question ${q}`}</>}</>}
+                    : <><span className="flex gap-1">{[0, 1, 2].map(k => <span key={k} className="w-1.5 h-1.5 bg-brand-400 animate-blink" style={{ animationDelay: `${k * 0.2}s` }} />)}</span> {inFix ? `${data.candidate_name.split(' ')[0]} is ${data.session.stage.type === 'build' ? 'building the feature' : 'working on the coding exercise'}` : inRead && readN ? `Waiting for ${data.candidate_name.split(' ')[0]}'s answer to ${data.session.current_kind === 'follow_up' ? 'the follow-up on ' : ''}R${Math.min((read.index || 0) + 1, readN)}, about the code` : inDefend && defendN ? `Waiting for ${data.candidate_name.split(' ')[0]}'s answer to ${data.session.current_kind === 'follow_up' ? 'the follow-up on ' : ''}${defend.probes[Math.min(defend.index || 0, defendN - 1)].id}` : inClose ? `Waiting for ${data.candidate_name.split(' ')[0]}: their questions for you (not scored)` : <>Waiting for {data.candidate_name.split(' ')[0]}'s answer to {kitMode && data.session.current_kind === 'follow_up' ? `the follow-up on question ${q}` : `question ${q}`}</>}</>}
                 </li>
               )}
             </ol>

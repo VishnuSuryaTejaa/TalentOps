@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Eye, GitCompare, Loader2, XCircle } from 'lucide-react';
-import { clock, moments } from './replay';
+import { clock, featureVerdict, moments } from './replay';
 import AssistantLog from './AssistantLog';
 
 /* The candidate's workspace for observers (build item 16): their code as it is now, read-only, updated
@@ -105,8 +105,11 @@ export default function LiveWorkspace({ mirror, error, fix, stage, stageLog, nam
               : run.type === 'tests'
                 ? <>{run.failed ? <XCircle size={13} className="text-rose-300" /> : <CheckCircle2 size={13} className="text-emerald-300" />}
                   <span className="text-cream/75">Last test run ({clock(run.at_ms - t0)}): {run.passed} of {run.total} passed{run.failing?.length ? ` · failing: ${run.failing.join(', ')}` : ''}</span></>
-                : <>{run.fixed ? <CheckCircle2 size={13} className="text-emerald-300" /> : <XCircle size={13} className="text-amber-200" />}
-                  <span className="text-cream/75">Last submission ({clock(run.at_ms - t0)}): ticket {run.ticket} {run.fixed ? 'fixed' : 'not fixed yet'}</span></>}
+                : run.feature != null
+                  ? <>{run.accepted ? <CheckCircle2 size={13} className="text-emerald-300" /> : <XCircle size={13} className="text-amber-200" />}
+                    <span className="text-cream/75">Last submission ({clock(run.at_ms - t0)}): the feature, {featureVerdict(run)}</span></>
+                  : <>{run.fixed ? <CheckCircle2 size={13} className="text-emerald-300" /> : <XCircle size={13} className="text-amber-200" />}
+                    <span className="text-cream/75">Last submission ({clock(run.at_ms - t0)}): ticket {run.ticket} {run.fixed ? 'fixed' : 'not fixed yet'}</span></>}
           </div>
         </section>
 

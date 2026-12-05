@@ -10,4 +10,4 @@ export function plannedBy(plan) {
 }
 
 /** What each question is about. */
-export const PROBE_KIND = { work: 'Their code', testing: 'Testing', assistant: 'AI assistant', process: 'How they worked', scenario: 'Judgment scenario' };
+export const PROBE_KIND = { work: 'Their code', build: 'The feature', testing: 'Testing', assistant: 'AI assistant', process: 'How they worked', scenario: 'Judgment scenario' };

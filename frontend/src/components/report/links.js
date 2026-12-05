@@ -77,7 +77,7 @@ export function codingMoments(competencyId, worked) {
       else if (t.opened_ms) out.push({ label: `Ticket ${t.n} opened`, moment: { at: t.opened_ms } });
     }
     const runs = worked.runs || [];
-    const broke = runs.find(r => r.kind === 'submit' && r.regressions);
+    const broke = runs.find(r => r.kind === 'submit' && r.feature == null && r.regressions);
     if (broke) out.push({ label: `A submission broke ${broke.regressions === 1 ? 'a test' : `${broke.regressions} tests`}`, moment: { at: broke.at_ms } });
   } else if (id === 'testing') {
     const t = worked.testing || {};
@@ -86,6 +86,15 @@ export function codingMoments(competencyId, worked) {
     if (t.reproduced?.passed_ms) out.push({ label: 'Their test passes', moment: { at: t.reproduced.passed_ms } });
     const f = t.final_tested;
     if (f?.at_ms) out.push({ label: f.tested ? (f.by === 'submit' ? 'Submitted the final code' : 'Tested the final code') : 'Last run', moment: { at: f.at_ms } });
+  } else if (id === 'building') {
+    const f = worked.feature;
+    if (f?.opened_ms) out.push({ label: 'The feature opened', moment: { at: f.opened_ms } });
+    if (f?.first_plan_ms) out.push({ label: 'Wrote a plan', moment: { at: f.first_plan_ms } });
+    if (f?.accepted_ms) out.push({ label: 'The feature accepted', moment: { at: f.accepted_ms } });
+    else {
+      const last = (worked.runs || []).filter(r => r.kind === 'submit' && r.feature != null).pop();
+      if (last) out.push({ label: 'Last feature submission', moment: { at: last.at_ms } });
+    }
   } else if (id === 'ai_judgment') {
     const a = worked.assistant || {};
     for (const ex of (a.exchanges || []).slice(0, 4)) out.push({ label: ex.ref, moment: { ref: ex.ref, at: ex.at_ms } });
@@ -99,5 +108,6 @@ export function runsSummary(testing) {
   if (!testing) return '';
   const parts = [testing.runs ? `Ran the tests ${times(testing.runs)}` : 'Never ran the tests'];
   if (testing.submits) parts.push(`submitted ${testing.submits} fix${testing.submits === 1 ? '' : 'es'}`);
+  if (testing.feature_submits) parts.push(`submitted the feature ${times(testing.feature_submits)}`);
   return parts.join(' · ');
 }

@@ -88,9 +88,15 @@ FOLLOW_UP_RESERVE_SEC = 75            # a follow-up needs at least this much tim
 SEC_PER_PLANNED_QUESTION = 150        # … plus this much for every kit question still to come
 FALLBACK_ACKS = ("Thanks, that's helpful.", "Okay, thank you.", "Got it, thanks.", "Thanks for walking me through that.")
 ASSESS_TIMEOUT_SEC = 12               # longest the turn waits for the evidence tags of an answer
-RUNNABLE_STAGES = {"talk", "fix", "defend", "close"}   # stage types this engine runs (Read and Build come later)
+RUNNABLE_STAGES = {"talk", "read", "fix", "build", "defend", "close"}   # every stage type this engine runs
 FIX_LEAD = {"time_up": "We're at time for my questions.", "default": "That's all my questions for now."}
 FIX_DONE = "Thanks, that's the end of the coding exercise."
+READ_INTRO = ("Next, let's look at some code. On your screen is a small online orders service: take a moment to look "
+              "around it. There's no AI help in this part, and you don't need to change anything. Just tell me what "
+              "you find.")
+READ_DONE = "Thanks."
+READ_MAX_FOLLOW_UPS = 1                # per Read question
+SEC_PER_READ_QUESTION = 120            # a Read question, the reading it needs, and its answer
 DEFEND_INTRO = ("Now I'd like to ask a few questions about your own work on it. There are no trick questions: just "
                 "tell me what you did and why.")
 DEFEND_MIN_SEC = 45                    # less time than this left for Defend when it starts: skip it
@@ -522,18 +528,24 @@ async def _after_talk(row: dict[str, Any], meta: dict[str, Any], session: dict[s
 
 async def _next_stage(row: dict[str, Any], meta: dict[str, Any], session: dict[str, Any], turn: int, *,
                       after: str, reason: str = "", ack: str = "") -> dict[str, Any]:
-    """A stage has just ended (`after`: talk, fix or defend): start the next one this engine can run, or
-    say goodbye if nothing is left. A stage that can't run here (Read and Build aren't built), a coding
-    workspace that can't open, or a Defend stage without a coding stage or time is skipped and logged."""
+    """A stage has just ended (`after`: talk, read, fix or defend): start the next one, or say goodbye if
+    nothing is left. A Read stage without questions, a coding workspace that can't open, or a Defend stage
+    without a coding stage or time is skipped and logged."""
     flow = session["stages"]
     while True:
         nxt = stages.current(flow)
         if nxt is None or nxt["type"] == "close":
             break
-        if nxt["type"] == "fix":
-            opened = await _enter_fix(row, meta, session, turn, reason=reason, ack=ack)
+        if nxt["type"] == "read":
+            opened = await _enter_read(row, meta, session, turn, reason=reason, ack=ack)
             if opened is not None:
                 return opened
+            continue                                   # nothing to read: skipped, carry on
+        if nxt["type"] in ("fix", "build"):
+            opened = await _enter_fix(row, meta, session, turn, reason=reason, ack=ack, after=after)
+            if opened is not None:
+                return opened
+            after = "skipped"
             continue                                   # the workspace couldn't open: skipped, carry on
         if nxt["type"] == "defend" and (_paced(session, stages.time_left(flow, _now())) or 0) >= DEFEND_MIN_SEC:
             opened = await _enter_defend(row, meta, session, turn)
@@ -558,29 +570,42 @@ async def _next_stage(row: dict[str, Any], meta: dict[str, Any], session: dict[s
     return await _say(row, meta, session, turn, _join_spoken(lead, CLOSE_PROMPT), CLOSE_PROMPT, kind="close", stage="close")
 
 
-def _fix_intro(tickets: int) -> str:
+def _fix_intro(tickets: int, after_read: bool = False, build_next: bool = False) -> str:
     more = (" When you think a ticket is fixed, press Submit fix, and the next one opens."
             if tickets > 1 else " When you think it's fixed, press Submit fix.")
-    return ("Next is a short coding exercise. On your screen there's a small online orders service and a bug "
-            "report from a customer. Find the cause, fix it, and use Run tests to check your work." + more +
+    then = " After the bug tickets there's a small feature to build in the same code." if build_next else ""
+    start = ("Now let's work in that code. On your screen there's a bug report from a customer." if after_read else
+             "Next is a short coding exercise. On your screen there's a small online orders service and a bug "
+             "report from a customer.")
+    return (start + " Find the cause, fix it, and use Run tests to check your work." + more + then +
             " The timer is at the top of the screen. You can think out loud if it helps, but you don't have to.")
 
 
+def _build_intro(after_read: bool = False) -> str:
+    start = ("Now let's work in that code." if after_read else
+             "Next is a short coding exercise in a small online orders service.")
+    return (start + " On your screen there's a ticket for a small feature. Write a short plan first, then build it "
+            "and add a test for it. Press Submit feature when it's done. The timer is at the top of the screen.")
+
+
 async def _enter_fix(row: dict[str, Any], meta: dict[str, Any], session: dict[str, Any], turn: int, *,
-                     reason: str, ack: str = "") -> dict[str, Any] | None:
-    """Open the candidate's coding workspace (a sandbox with the task's bugs). If it can't open, the
-    stage is skipped and noted, and the interview carries on."""
+                     reason: str, ack: str = "", after: str = "talk") -> dict[str, Any] | None:
+    """Open the candidate's coding workspace (a sandbox with the task's bugs) for Fix, or for Build when the
+    interview has no Fix stage or Fix couldn't run. It lasts through every coding stage that follows. If it
+    can't open, the stage is skipped and noted, and the interview carries on."""
     from app.workspace import controller, tasks
     from app.workspace.runner import SandboxError
 
     flow = session["stages"]
+    stage = stages.current(flow) or {}
     task_id = meta.get("task_id") or (stages.TEMPLATES.get(flow["template"]) or {}).get("task") or "py-fastapi-orders"
     try:
         fix = await controller.open_fix(str(row["room_id"]), task_id, flow)
     except (SandboxError, controller.FixError, tasks.TaskError) as exc:
         message = getattr(exc, "message", None) or str(exc)
         logger.error("The coding workspace for room %s couldn't open: %s", row.get("room_id"), message)
-        session.setdefault("problems", []).append({"stage": "fix", "at": _iso(_now()), "message": message})
+        session.setdefault("problems", []).append({"stage": stage.get("type") or "fix", "at": _iso(_now()),
+                                                   "message": message})
         stages.complete(flow, _now(), "not_available")
         return None
     session["fix"] = fix
@@ -588,9 +613,16 @@ async def _enter_fix(row: dict[str, Any], meta: dict[str, Any], session: dict[st
     if ended:
         await controller.finish(fix)
         return ended
-    spoken = _join_spoken(ack or FALLBACK_ACKS[turn % len(FALLBACK_ACKS)], FIX_LEAD.get(reason, FIX_LEAD["default"]),
-                          _fix_intro(len(fix["tickets"])))
-    return await _say(row, meta, session, turn, spoken, "Coding exercise", kind="fix", stage="fix")
+    after_read = after == "read"
+    if stage.get("type") == "build":
+        intro = _build_intro(after_read)
+    else:
+        i = flow["index"]
+        build_next = i + 1 < len(flow["stages"]) and flow["stages"][i + 1]["type"] == "build"
+        intro = _fix_intro(len(fix["tickets"]), after_read, build_next)
+    lead = READ_DONE if after_read else "" if after == "skipped" else FIX_LEAD.get(reason, FIX_LEAD["default"])
+    spoken = _join_spoken(ack or FALLBACK_ACKS[turn % len(FALLBACK_ACKS)], lead, intro)
+    return await _say(row, meta, session, turn, spoken, "Coding exercise", kind="fix", stage=stage.get("type") or "fix")
 
 
 def _fix_staff_view(session: dict[str, Any]) -> dict[str, Any] | None:
@@ -669,7 +701,8 @@ async def replay_data(room_id: str, summary: bool = False) -> dict[str, Any]:
         except Exception as exc:
             logger.warning("Could not check the pastes of room %s: %s", room_id, exc)
             pastes = None
-        return {"task": view["task"], "tickets": view["tickets"], "runs": view["runs"], "final": view["final"],
+        return {"task": view["task"], "tickets": view["tickets"], "feature": view.get("feature"),
+                "runs": view["runs"], "final": view["final"],
                 "closed": bool(fix.get("closed")), "grading": fix.get("grading"), "assistant": view["assistant"],
                 "behavior": analytics.profile(fix, flow, line, exchanges, pastes=pastes),
                 "stages": [{k: s.get(k) for k in STAGE_FIELDS} for s in flow.get("stages") or []]}
@@ -699,7 +732,8 @@ async def live_workspace(room_id: str, since: str | None = None) -> dict[str, An
         fix = session.get("fix")
         if not fix:
             raise SessionError(404, "The coding stage hasn't started.", "no_fix")
-        out["start"] = tasks.workspace_files(fix["task_id"], [t["bug"] for t in fix["tickets"]], require_validated=False)
+        out["start"] = tasks.workspace_files(fix["task_id"], (fix.get("workspace") or {}).get("bugs") or [],
+                                             require_validated=False)
     docs = await asyncio.to_thread(events.documents, *where, after)
     exchanges = await asyncio.to_thread(assistant.exchanges, where, after)
     return {**out, "cursor": _iso(cursor), "full": after is None, "docs": docs, "exchanges": exchanges,
@@ -755,6 +789,165 @@ async def _wait_for_next_stage(room_id: str) -> dict[str, Any]:
         if session.get("current_kind") != "fix":
             return _active_payload(session, await _speech(session.get("current_text", "")), resumed=True)
     raise SessionError(409, "Your interviewer is still getting ready. Refresh the page in a moment.", "processing")
+
+
+# ── Read: questions about code the candidate reads without AI ────────────────
+
+def _read_files(r: dict[str, Any]) -> dict[str, str]:
+    """The code the candidate reads: the task's repo and visible tests, with the bugs the Fix stage will hold."""
+    from app.workspace import tasks
+    return tasks.workspace_files(r["task_id"], r.get("bugs") or [], require_validated=False)
+
+
+def _read_question(r: dict[str, Any], qid: str | None) -> dict[str, Any]:
+    from app.workspace import tasks
+    try:
+        return next((q for q in tasks.read_questions(r["task_id"]) if q["id"] == qid), {})
+    except Exception:                          # a task that's gone from the bank
+        return {}
+
+
+def _read_code(r: dict[str, Any], q: dict[str, Any]) -> str:
+    """The files a Read question is about, for the interviewer's follow-up decision (never read out)."""
+    try:
+        files = _read_files(r)
+    except Exception:
+        return ""
+    return "\n\n".join(f"FILE {p}\n{files[p]}" for p in q.get("files") or [] if p in files)
+
+
+async def _enter_read(row: dict[str, Any], meta: dict[str, Any], session: dict[str, Any], turn: int, *,
+                      reason: str, ack: str = "") -> dict[str, Any] | None:
+    """Show the candidate the task's code, read-only and without AI (the same code the Fix stage will
+    hold), and ask the first Read question. Without questions (the task changed) the stage is skipped (None)."""
+    from app.workspace import controller, tasks
+    flow = session["stages"]
+    stage = stages.current(flow) or {}
+    task_id = meta.get("task_id") or (stages.TEMPLATES.get(flow["template"]) or {}).get("task") or "py-fastapi-orders"
+    try:
+        questions = tasks.read_questions(task_id)[:max(1, int(stage.get("questions") or 2))]
+        bugs = [t["bug"] for t in controller.planned_tickets(task_id, flow)]
+        tasks.workspace_files(task_id, bugs)               # the code exists and its bugs are proven
+    except (tasks.TaskError, controller.FixError, OSError, KeyError, ValueError) as exc:
+        message = getattr(exc, "message", None) or str(exc)
+        logger.error("The Read stage for room %s couldn't start: %s", row.get("room_id"), message)
+        session.setdefault("problems", []).append({"stage": "read", "at": _iso(_now()), "message": message[:300]})
+        stages.complete(flow, _now(), "not_available")
+        return None
+    if not questions:
+        stages.complete(flow, _now(), "not_available")
+        return None
+    session["read"] = {"task_id": task_id, "questions": [q["id"] for q in questions], "index": 0,
+                       "follow_ups_used": 0, "decisions": [], "bugs": bugs, "started_at": _iso(_now())}
+    ended = await _ended_meanwhile(str(row["room_id"]), turn)
+    if ended:
+        return ended
+    first = questions[0]
+    spoken = _join_spoken(ack or FALLBACK_ACKS[turn % len(FALLBACK_ACKS)], FIX_LEAD.get(reason, FIX_LEAD["default"]),
+                          READ_INTRO, first["text"])
+    return await _say(row, meta, session, turn, spoken, first["text"], kind="read", stage="read", read_q=first["id"])
+
+
+async def _read_turn(row: dict[str, Any], meta: dict[str, Any], session: dict[str, Any], room_id: str,
+                     turn: int, text: str) -> dict[str, Any]:
+    """After an answer in Read: one follow-up on the same question when it would add evidence and there's
+    time, else the next question, else on to the next stage."""
+    from app.agents.interviewer import kit_turn
+
+    r = session.get("read")
+    if not r or not r.get("questions"):
+        return await _after_read(row, meta, session, turn, reason="not_available")
+    flow = session["stages"]
+    ids = r["questions"]
+    idx = min(int(r.get("index") or 0), len(ids) - 1)
+    used = int(r.get("follow_ups_used") or 0)
+    q = _read_question(r, ids[idx])
+    nxt = _read_question(r, ids[idx + 1]) if idx + 1 < len(ids) else None
+    remaining = _paced(session, stages.time_left(flow, _now()))
+    if remaining is not None and remaining <= STOP_WHEN_REMAINING_SEC:
+        return await _after_read(row, meta, session, turn, reason="time_up")
+    left = len(ids) - idx - 1
+    time_for_follow_up = remaining is None or remaining > FOLLOW_UP_RESERVE_SEC + left * SEC_PER_READ_QUESTION
+    notes = await _pending_notes(room_id) if (remaining is None or remaining > FOLLOW_UP_RESERVE_SEC) else []
+    allow_follow_up = bool(notes) or (time_for_follow_up and used < READ_MAX_FOLLOW_UPS)
+    if not allow_follow_up and not nxt:
+        return await _after_read(row, meta, session, turn, reason="required_done")
+
+    ctx = session.get("context") or {}
+    thread = [h for h in (session.get("history") or [])[:-1] if h.get("read_q") == ids[idx]]
+    current = {"asked_text": q.get("text") or session.get("question_text") or "", "good_answer": q.get("looks_for") or [],
+               "facts": _read_code(r, q)}
+    decision: dict[str, Any] | None = None
+    try:
+        decision = await kit_turn(
+            role_title=ctx.get("role_title", "this role"), current=current, answer=text, thread=thread,
+            follow_ups_used=used, max_follow_ups=READ_MAX_FOLLOW_UPS, allow_follow_up=allow_follow_up,
+            next_text=(nxt or {}).get("text"), guidance=[n["text"] for n in notes], stage="read",
+        )
+    except Exception as exc:
+        logger.error("Interviewer decision failed in Read for room %s: %s", room_id, exc)
+
+    applied: list[dict[str, Any]] = []
+    if decision and decision["action"] == "follow_up" and allow_follow_up:
+        kind, spoken, question_text, reason = "follow_up", decision["follow_up"], decision["follow_up"], decision["reason"]
+        r["follow_ups_used"] = used + 1
+        applied = notes
+    elif nxt:
+        ack = (decision or {}).get("acknowledgement") or FALLBACK_ACKS[turn % len(FALLBACK_ACKS)]
+        prefix = "One more about the code." if idx + 2 == len(ids) else ""
+        kind, spoken, question_text = "read", _join_spoken(ack, prefix, nxt["text"]), nxt["text"]
+        reason = (decision or {}).get("reason") or "fallback"
+        r["index"], r["follow_ups_used"] = idx + 1, 0
+    else:
+        return await _after_read(row, meta, session, turn, reason="required_done",
+                                 ack=(decision or {}).get("acknowledgement") or "")
+    r.setdefault("decisions", []).append({"turn": turn, "read_q": ids[idx], "action": "follow_up" if kind == "follow_up" else "next",
+                                          "reason": reason, "by_model": decision is not None, "at": _iso(_now())})
+    ended = await _ended_meanwhile(room_id, turn)
+    if ended:
+        return ended
+    out = await _say(row, meta, session, turn, spoken, question_text, kind=kind, stage="read",
+                     read_q=ids[r["index"]], **({"reason": reason} if kind == "follow_up" else {}))
+    await _mark_notes_applied(applied, turn + 1)
+    return out
+
+
+async def _after_read(row: dict[str, Any], meta: dict[str, Any], session: dict[str, Any], turn: int, *,
+                      reason: str, ack: str = "") -> dict[str, Any]:
+    stages.complete(session["stages"], _now(), reason)
+    return await _next_stage(row, meta, session, turn, after="read", reason=reason, ack=ack)
+
+
+def _read_staff_view(session: dict[str, Any]) -> dict[str, Any] | None:
+    """For observers and reviewers: the Read questions, what a good answer covers, and how far Read got."""
+    r = session.get("read")
+    if not r:
+        return None
+    answers: dict[str, int] = {}
+    for h in session.get("history") or []:
+        if h.get("stage") == "read" and h.get("read_q"):
+            answers[h["read_q"]] = answers.get(h["read_q"], 0) + 1
+    stage = stages.current(session.get("stages"))
+    questions = []
+    for qid in r.get("questions") or []:
+        q = _read_question(r, qid)
+        questions.append({"id": qid, "text": q.get("text"), "looks_for": q.get("looks_for") or [],
+                          "files": q.get("files") or [], "answers": answers.get(qid, 0)})
+    return {"task_id": r.get("task_id"), "index": int(r.get("index") or 0),
+            "active": bool(stage and stage["type"] == "read") and session.get("state") == "ACTIVE",
+            "questions": questions, "decisions": r.get("decisions") or []}
+
+
+def _read_payload(session: dict[str, Any]) -> dict[str, Any] | None:
+    """What the candidate's page shows in Read: the code, read-only."""
+    from app.workspace import tasks
+    r = session.get("read") or {}
+    try:
+        m = tasks.manifest(r["task_id"])
+        return {"task": {"id": m["id"], "title": m["title"], "summary": m.get("summary")}, "files": _read_files(r)}
+    except Exception as exc:
+        logger.warning("The Read stage's code couldn't be shown: %s", exc)
+        return None
 
 
 # ── Defend: questions about the candidate's own work ─────────────────────────
@@ -939,11 +1132,16 @@ def _active_payload(session: dict[str, Any], audio: dict[str, str], resumed: boo
     turn = int(session.get("turn") or 1)
     plan = session.get("plan") or []
     flow, now = session.get("stages"), _now()
-    defend = session.get("defend") if (stages.current(flow) or {}).get("type") == "defend" else None
+    current_type = (stages.current(flow) or {}).get("type")
+    defend = session.get("defend") if current_type == "defend" else None
+    read = session.get("read") if current_type == "read" else None
     follow_up = session.get("current_kind") == "follow_up"
     if defend and defend.get("probes"):          # Defend counts its own questions
         progress = {"q": int(defend.get("index") or 0) + 1, "max": len(defend["probes"]), "follow_up": follow_up,
                     "stage": "defend"}
+    elif read and read.get("questions"):         # so does Read
+        progress = {"q": int(read.get("index") or 0) + 1, "max": len(read["questions"]), "follow_up": follow_up,
+                    "stage": "read"}
     elif plan:
         progress = {"q": int(session.get("plan_index") or 0) + 1, "max": len(plan), "follow_up": follow_up}
     else:
@@ -959,8 +1157,9 @@ def _active_payload(session: dict[str, Any], audio: dict[str, str], resumed: boo
         "answer_mode": session.get("answer_mode") or "voice",
         "stage": stages.current_view(flow, now),
         "stages": stages.timeline(flow, now),
+        **({"read": _read_payload(session)} if read else {}),
         **({"workspace": {"token": session["fix"]["token"]}}
-           if (stages.current(flow) or {}).get("type") == "fix" and session.get("fix") and not session["fix"].get("closed")
+           if current_type in ("fix", "build") and session.get("fix") and not session["fix"].get("closed")
            else {}),
     }
 
@@ -1206,7 +1405,7 @@ async def answer(room_id: str, turn: int, text: str, mode: str = "voice",
         return {"status": "ended", "reason": meta.get("end_reason") or "completed",
                 "questions_answered": meta.get("questions_answered", 0)}
 
-    if (stages.current(session.get("stages")) or {}).get("type") == "fix":
+    if (stages.current(session.get("stages")) or {}).get("type") in ("fix", "build"):
         raise SessionError(409, "The coding exercise is in progress.", "in_fix")
     current = int(session.get("turn") or 1)
     if turn < current:   # duplicate submit of an answered turn: return the current state
@@ -1229,13 +1428,17 @@ async def answer(room_id: str, turn: int, text: str, mode: str = "voice",
     stage = stages.current(flow)
     in_close = bool(stage and stage["type"] == "close")
     in_defend = bool(stage and stage["type"] == "defend")
+    in_read = bool(stage and stage["type"] == "read")
     kit_ref: dict[str, Any] = {}
-    if plan and not in_close and not in_defend:
+    if plan and not in_close and not in_defend and not in_read:
         pos = min(int(session.get("plan_index") or 0), len(plan) - 1)
         kit_ref = {"qid": plan[pos]["qid"], "kit_q": pos + 1}
     if in_defend and (session.get("defend") or {}).get("probes"):
         probes = session["defend"]["probes"]
         kit_ref["probe"] = probes[min(int(session["defend"].get("index") or 0), len(probes) - 1)]["id"]
+    if in_read and (session.get("read") or {}).get("questions"):
+        ids = session["read"]["questions"]
+        kit_ref["read_q"] = ids[min(int(session["read"].get("index") or 0), len(ids) - 1)]
     if stage:
         kit_ref["stage"] = stage["type"]
     typed = {"mode": "typed"} if mode == "typed" else {}
@@ -1263,6 +1466,8 @@ async def answer(room_id: str, turn: int, text: str, mode: str = "voice",
         return await _close_turn(row, meta, session, room_id, turn, text)
     if in_defend:
         return await _defend_turn(row, meta, session, room_id, turn, text)
+    if in_read:
+        return await _read_turn(row, meta, session, room_id, turn, text)
     # Talk runs on its own stage clock, so the Close stage keeps its minutes.
     remaining = _paced(session, stages.time_left(flow, _now()) if stage else _remaining(session))
     if plan:
@@ -1397,6 +1602,7 @@ async def monitor(room_id: str) -> dict[str, Any]:
             "stage": stages.current_view(flow, _now()) if session.get("state") == "ACTIVE" else None,
             "stages": stages.timeline(flow, _now()) if flow else _planned_stages(meta),
             "stage_log": (flow or {}).get("log") or [],
+            "read": _read_staff_view(session),
             "fix": _fix_staff_view(session),
             "defend": _defend_staff_view(session),
         },

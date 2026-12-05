@@ -3,14 +3,16 @@ import { ClipboardPaste, FlaskConical, ListOrdered, Sparkles, Timer } from 'luci
 import { ReplayLink } from './Evidence';
 import { latestHypotheses } from '../workspace/assistantFacts';
 
-/* How the candidate worked in the coding stage (app/workspace/analytics.py): every test run and
-   submission, time per ticket, how they tested, how they used the AI assistant, pastes and pauses.
+/* How the candidate worked in the coding stages (app/workspace/analytics.py): every test run and
+   submission, time per ticket and on the feature, how they tested, how they used the AI assistant,
+   pastes and pauses.
    Facts from the log, not ratings; each links to its moment in the replay. */
 
 const n = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 const times = (count) => (count === 1 ? 'once' : count === 2 ? 'twice' : `${count} times`);
 const mins = (m) => (m == null ? '' : m < 1 ? `${Math.max(1, Math.round(m * 60))}s` : `${m % 1 ? m.toFixed(1) : m} min`);
 const ITEM = { done: 'fixed', timed_out: 'its time box ran out', skipped: 'not finished when the stage ended', active: 'still open' };
+const FEATURE_ITEM = { ...ITEM, done: 'accepted', timed_out: 'the time ran out' };
 
 function Section({ icon: Icon, title, children }) {
   return (
@@ -29,19 +31,28 @@ function runResult(r) {
   if (r.kind === 'tests') {
     return <>{r.timed_out ? 'Timed out' : `${r.passed} of ${r.total} passed`}{r.failing?.length ? <> · failing: <span className="font-mono text-[11.5px]">{r.failing.join(', ')}</span></> : null}</>;
   }
+  if (r.feature != null) {
+    if (r.accepted) return <span className="text-emerald-700">Accepted</span>;
+    if (r.started === false) return <span className="text-rose-700">The service didn’t start with their change</span>;
+    if (r.checks === r.of && r.regressions) return <span className="text-amber-700">Every check passed, but {n(r.regressions, 'other test')} broke</span>;
+    return `${r.checks} of ${r.of} checks pass`;
+  }
   if (r.fixed) return <span className="text-emerald-700">Fixed</span>;
   if (r.started === false) return <span className="text-rose-700">The service didn’t start with their change</span>;
   if (r.bug_fixed) return <span className="text-amber-700">The bug was fixed, but {n(r.regressions, 'other test')} broke</span>;
   return 'Not fixed yet';
 }
 
-/** Every test run and submission in order, with the tickets opening between them. */
+/** Every test run and submission in order, with the tickets and the feature opening between them. */
 function RunsTable({ worked, base }) {
+  const f = worked.feature;
   const rows = [
     ...(worked.tickets || []).filter(t => t.opened_ms).map(t => ({ at: t.opened_ms, what: `Ticket ${t.n} opened`, result: t.title })),
-    ...(worked.runs || []).map(r => ({ at: r.at_ms, what: r.kind === 'tests' ? 'Ran the tests' : `Submitted ticket ${r.ticket}`, result: runResult(r) })),
+    ...(f?.opened_ms ? [{ at: f.opened_ms, what: 'The feature opened', result: f.title }] : []),
+    ...(f?.first_plan_ms ? [{ at: f.first_plan_ms, what: 'Wrote a plan', result: `${mins(f.first_plan_min) || 'right'} after the feature opened${f.plans > 1 ? `, revised ${times(f.plans - 1)} later` : ''}` }] : []),
+    ...(worked.runs || []).map(r => ({ at: r.at_ms, what: r.kind === 'tests' ? 'Ran the tests' : r.feature != null ? 'Submitted the feature' : `Submitted ticket ${r.ticket}`, result: runResult(r) })),
   ].sort((a, b) => a.at - b.at);
-  if (!(worked.runs || []).length) return <p className="text-[12.5px] text-slate-600">They never ran the tests or submitted a fix.</p>;
+  if (!(worked.runs || []).length) return <p className="text-[12.5px] text-slate-600">They never ran the tests or submitted anything.</p>;
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-[12.5px]">
@@ -69,6 +80,14 @@ function ticketLine(t) {
   const parts = [mins(t.minutes), t.test_runs ? n(t.test_runs, 'test run') : 'no test runs',
     t.submits ? n(t.submits, 'submission') : 'not submitted', ITEM[t.status] || t.status];
   return `Ticket ${t.n}: ${parts.filter(Boolean).join(', ')}`;
+}
+
+function featureLine(f) {
+  if (f.status === 'not_reached') return 'The feature: not reached';
+  const plan = f.plans ? `plan after ${mins(f.first_plan_min) || 'a moment'}${f.plans > 1 ? ` (${n(f.plans, 'version')})` : ''}` : 'no plan';
+  const parts = [mins(f.minutes), plan, f.test_runs ? n(f.test_runs, 'test run') : 'no test runs',
+    f.submits ? n(f.submits, 'submission') : 'not submitted', FEATURE_ITEM[f.status] || f.status];
+  return `The feature: ${parts.filter(Boolean).join(', ')}`;
 }
 
 function Testing({ worked, base }) {
@@ -162,8 +181,11 @@ export default function HowTheyWorked({ worked, base, assistant, rated }) {
       <Section icon={ListOrdered} title="Test runs and submissions">
         <RunsTable worked={worked} base={base} />
       </Section>
-      <Section icon={Timer} title="Time per ticket">
-        <ul className="space-y-0.5 text-[12.5px] text-slate-700">{(worked.tickets || []).map(t => <Fact key={t.n}>{ticketLine(t)}</Fact>)}</ul>
+      <Section icon={Timer} title={worked.feature ? 'Time per ticket and on the feature' : 'Time per ticket'}>
+        <ul className="space-y-0.5 text-[12.5px] text-slate-700">
+          {(worked.tickets || []).map(t => <Fact key={t.n}>{ticketLine(t)}</Fact>)}
+          {worked.feature && <Fact key="feature">{featureLine(worked.feature)}</Fact>}
+        </ul>
       </Section>
       <Section icon={FlaskConical} title="How they tested">
         <Testing worked={worked} base={base} />

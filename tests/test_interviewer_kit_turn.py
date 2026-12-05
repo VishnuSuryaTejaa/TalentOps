@@ -75,3 +75,25 @@ def test_gap_from_the_assessor_is_explained_to_the_model(model):
 def test_judging_acknowledgements_are_dropped(model):
     model({"action": "next", "reason": "sufficient", "acknowledgement": "Sounds like you nailed that one", "follow_up": ""})
     assert _turn()["acknowledgement"] == ""
+
+
+def test_a_follow_up_built_on_something_they_never_said_is_dropped(model):
+    # Seen live in Read: the model took the header from the code it was shown, not from the answer.
+    model({"action": "follow_up", "reason": "missing_detail", "acknowledgement": "",
+           "follow_up": "You mentioned the Idempotency-Key header. Where in the code is it used?"})
+    d = _turn(answer="A POST to /orders goes to create_order, which prices the items and saves the order.", stage="read")
+    assert d == {"action": "next", "reason": "unfounded", "acknowledgement": "", "follow_up": ""}
+    # What they did say, in other words or in an earlier answer to the same question, still counts.
+    assert _turn(answer="Refunds use an idempotency key.", stage="read")["action"] == "follow_up"
+    assert _turn(answer="It saves the order.", thread=[{"question": "Q", "answer": "The header goes to refunds."}],
+                 stage="read")["action"] == "follow_up"
+
+
+def test_only_lead_ins_that_say_what_they_said_are_checked(model):
+    model({"action": "next", "reason": "sufficient", "acknowledgement": "You mentioned the retry queue.", "follow_up": ""})
+    d = _turn()
+    assert d["acknowledgement"] == "" and d["reason"] == "sufficient"       # the thank-you goes, the decision stays
+    assert not interviewer._claims_unsaid("Interesting choice. Why that one?", "I built some APIs.")
+    assert not interviewer._claims_unsaid("You mentioned that. Why?", "I built some APIs.")        # nothing to check
+    assert not interviewer._claims_unsaid("You said caching helped. How much?", "We cached the catalog.")   # a stem
+    assert interviewer._claims_unsaid("You’ve mentioned Redis. Why that?", "We used Postgres.")

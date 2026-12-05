@@ -84,20 +84,29 @@ def test_scheduling_needs_an_approved_kit_and_freezes_it(client):
     assert job["kit"]["status"] == "draft" and job["kit"]["approved_version"] == 1
 
 
-def test_interview_formats_list_what_can_run_and_scheduling_checks_it(client):
+def test_interview_formats_list_what_can_run_and_scheduling_checks_it(client, monkeypatch):
     recruiter = _login(client, "recruiter@talentops.local")
     formats = {f["id"]: f for f in client.get("/api/interviews/formats?duration=45", headers=recruiter).json()["formats"]}
     assert formats["qa"]["available"] and [s["minutes"] for s in formats["qa"]["stages"]] == [43, 2]
     assert formats["screen_30"]["available"] and formats["demo_15"]["available"]
-    assert not formats["standard_60"]["available"] and formats["standard_60"]["missing"] == ["build_tasks", "read_tasks"]
+    assert formats["standard_60"]["available"] and formats["standard_60"]["missing"] == []
     assert "practice" not in formats and "coding_30" not in formats                    # internal; retired
     job_id, app_id = _job_with_application(client, recruiter)
     drafted = client.post(f"/api/jobs/{job_id}/kit/draft", headers=recruiter, json={"source": "general"}).json()
     client.post(f"/api/jobs/{job_id}/kit/approve", headers=recruiter, json={"content_hash": drafted["kit"]["content_hash"]})
     slot = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=2)).isoformat()
     body = {"candidate_id": "cand-9", "slot_iso": slot, "duration_minutes": 30, "application_id": app_id, "send_invite": False}
+    from app.workspace import tasks
+    monkeypatch.setattr(tasks, "read_questions", lambda task_id: [])       # a task without enough Read questions
     blocked = client.post("/api/interviews/schedule", headers=recruiter, json={**body, "template": "standard_60"})
     assert blocked.status_code == 422 and "the Read stage" in blocked.json()["detail"]
+    monkeypatch.undo()
+    scheduled = client.post("/api/interviews/schedule", headers=recruiter, json={**body, "template": "standard_60"})
+    assert scheduled.status_code == 200, scheduled.text
+    room = db._in_memory["interview_rooms"][-1]
+    assert room["metadata"]["template"] == "standard_60"
+    lobby = client.get(f"/api/rooms/{room['room_id']}/public").json()          # the lobby: Fix's rules, then Build's
+    assert lobby["ai_rules"]["mode"] == "pair" and lobby["ai_rules"]["build"]["plan_gate"] is True
     internal = client.post("/api/interviews/schedule", headers=recruiter, json={**body, "template": "practice"})
     assert internal.status_code == 422
     assert client.post("/api/interviews/schedule", headers=recruiter, json={**body, "template": "nope"}).status_code == 422

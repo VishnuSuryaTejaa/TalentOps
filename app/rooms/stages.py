@@ -1,4 +1,4 @@
-"""Stage engine: an interview as a sequence of timed stages (Talk → Fix → Defend → Close).
+"""Stage engine: an interview as a sequence of timed stages (Talk → Read → Fix → Build → Defend → Close).
 
 Pure, deterministic Python: no LLM, no I/O. Every function takes the current time, and the whole
 state is one JSON-friendly dict kept in ``interview_rooms.metadata["session"]["stages"]``, so any
@@ -10,14 +10,15 @@ Rules (docs/INTERVIEW_V2_PLAN.md §4, "Stage rules"):
     its time runs out.
   - Unused time rolls over into the next stage, and the interview's total time is capped: when a
     stage starts it gets whatever time is left minus the budgets of the stages still to come.
-  - Work stages (Fix, Build, Read) are ladders: item 2 unlocks when item 1 is done or its time box
-    ends, and how far the candidate gets is recorded.
+  - Work stages (Fix, Build) are ladders: item 2 unlocks when item 1 is done or its time box ends,
+    and how far the candidate gets is recorded.
   - Every transition is logged with its reason.
   - A candidate's extra time (an accommodation) multiplies every budget, so the time boxes too;
     ``minutes_of()`` still gives the minutes without it, which is what the questions are planned for.
 
-Conversation stages (Talk, Defend, Close) are advanced by the interview engine at turn boundaries,
-so an answer is never cut off mid-sentence; work stages are advanced here, by ``tick()``.
+Conversation stages (Talk, Read, Defend, Close) are advanced by the interview engine at turn boundaries,
+so an answer is never cut off mid-sentence; work stages are advanced here, by ``tick()``. Read is a
+conversation about code the candidate can see: its "items" are how many questions it asks.
 
 A template is configuration, not code: a list of stages with their minutes. A template can only be
 scheduled once this deployment has every capability its stages need (see ``CAPABILITIES``).
@@ -51,8 +52,8 @@ _POLICY_RANK = {p: i for i, p in enumerate(AI_POLICIES)}
 STAGE_TYPES: dict[str, dict[str, Any]] = {
     "talk": {"label": "Talk", "candidate_label": "Your experience", "mode": "conversation", "ai_policy": "off",
              "scored": True, "needs": ()},
-    "read": {"label": "Read", "candidate_label": "Read the code", "mode": "work", "ai_policy": "off",
-             "scored": True, "needs": ("workspace", "read_tasks")},
+    "read": {"label": "Read", "candidate_label": "Read the code", "mode": "conversation", "ai_policy": "off",
+             "scored": True, "needs": ("read_tasks",)},
     "fix": {"label": "Fix", "candidate_label": "Fix a bug", "mode": "work", "ai_policy": "pair",
             "scored": True, "needs": ("workspace",)},
     "build": {"label": "Build", "candidate_label": "Build a feature", "mode": "work", "ai_policy": "pair",
@@ -63,10 +64,11 @@ STAGE_TYPES: dict[str, dict[str, Any]] = {
               "scored": False, "needs": ()},
 }
 
-# What this build can run: the coding workspace (build items 6–8) and the Defend probe planner (item 12).
-# The Read stage's code-reading items and the Build stage's feature tickets aren't built yet. Whether a
-# sandbox runner is configured is checked when scheduling.
-CAPABILITIES: frozenset[str] = frozenset({"workspace", "probe_planner"})
+# What this build can run: the coding workspace (build items 6–8), the Defend probe planner (item 12), and
+# the Read stage's questions and the Build stage's feature tickets (item 17). Whether a sandbox runner is
+# configured, and whether the format's task has enough validated bugs, features and questions, is checked
+# when scheduling.
+CAPABILITIES: frozenset[str] = frozenset({"workspace", "probe_planner", "read_tasks", "build_tasks"})
 CAPABILITY_NAMES = {"workspace": "the coding workspace", "probe_planner": "the Defend stage",
                     "read_tasks": "the Read stage", "build_tasks": "the Build stage", "sandbox": "Vercel Sandbox"}
 
@@ -89,7 +91,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
     "standard_60": {
         "name": "Standard · 60 min",
         "summary": "Kit questions, reading the code, a bug-fix ladder, a small feature, then defending the work.",
-        "minutes": 60, "recommended_for": "Final technical round",
+        "minutes": 60, "recommended_for": "Final technical round", "task": "py-fastapi-orders",
         "stages": [{"type": "talk", "minutes": 10}, {"type": "read", "minutes": 6, "items": 2},
                    {"type": "fix", "minutes": 18, "items": 3}, {"type": "build", "minutes": 14, "items": 1},
                    {"type": "defend", "minutes": 9}, {"type": "close", "minutes": 3}],
@@ -116,6 +118,10 @@ TEMPLATES: dict[str, dict[str, Any]] = {
     "practice": {
         "name": "Practice", "summary": "Try a coding task as a candidate would.", "minutes": 30, "internal": True,
         "stages": [{"type": "fix", "minutes": 30, "items": 3}],
+    },
+    "practice_build": {
+        "name": "Practice · feature", "summary": "Try a coding task's feature as a candidate would.", "minutes": 15,
+        "internal": True, "stages": [{"type": "build", "minutes": 15, "items": 1}],
     },
     "demo_15": {
         "name": "Demo · 15 min",
@@ -199,9 +205,21 @@ def stage_policy(default: str, chosen: str | None) -> str:
 
 
 def work_items(template_id: str) -> int:
-    """How many tickets the template's work stages hand out (0: a conversation-only format)."""
+    """How many tickets the template's work stages hand out (0: a format without the coding workspace)."""
     return sum(int(spec.get("items") or 1) for spec in TEMPLATES[template_id]["stages"]
                if STAGE_TYPES[spec["type"]]["mode"] == "work")
+
+
+def items_of(template_id: str, stage_type: str) -> int:
+    """How many items the template's stages of this type have: bug tickets (Fix), features (Build),
+    questions (Read)."""
+    return sum(int(spec.get("items") or 1) for spec in TEMPLATES[template_id]["stages"]
+               if spec["type"] == stage_type)
+
+
+def uses_task(template_id: str) -> bool:
+    """Whether the format uses a coding task: its workspace, or code shown in the Read stage."""
+    return any(spec["type"] in ("read", "fix", "build") for spec in TEMPLATES[template_id]["stages"])
 
 
 def resolve(template_id: str | None) -> str:
@@ -275,6 +293,8 @@ def build(template_id: str, duration_min: int | None = None, ai_policy: str | No
             n = max(1, int(spec.get("items") or 1))
             stage["items"] = [{"id": f"{sid}-{k}", "status": "locked"} for k in range(1, n + 1)]
             stage["item_s"] = max(MIN_STAGE_SEC, stage["budget_s"] // n)
+        elif spec.get("items"):
+            stage["questions"] = max(1, int(spec["items"]))         # Read: how many questions it asks
         stages.append(stage)
     return {"version": VERSION, "template": template_id, "name": t["name"],
             "total_s": sum(s["budget_s"] for s in stages), "started_at": None, "deadline": None,

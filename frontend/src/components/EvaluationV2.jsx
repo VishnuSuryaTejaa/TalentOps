@@ -24,10 +24,11 @@ const CONFIDENCE = {
    asked about them, blended with the judges' ratings of the candidate's answers about that work (or,
    for what no test measures, rated from those answers alone). */
 const UNSURE = { medium: 'medium confidence', low: 'uncertain' };
+const JUDGED = { defend: 'Defend answers', read: 'Read answers', 'read+defend': 'Read + Defend answers' };
 function measured(c) {
-  if (c.rating == null) return [c.basis === 'defend' ? 'No evidence in Defend' : 'Not measured', 'slate'];
+  if (c.rating == null) return [c.basis === 'defend' ? 'No evidence in Defend' : c.basis === 'read' ? 'No evidence in Read' : 'Not measured', 'slate'];
   if (c.basis === 'tests+defend') return [`Tests + Defend${UNSURE[c.confidence] ? ` · ${UNSURE[c.confidence]}` : ''}`, c.confidence === 'high' ? 'emerald' : c.confidence === 'medium' ? 'sky' : 'amber'];
-  if (c.basis === 'defend') return [`Defend answers${UNSURE[c.confidence] ? ` · ${UNSURE[c.confidence]}` : ''}`, (CONFIDENCE[c.confidence] || CONFIDENCE.none)[1]];
+  if (JUDGED[c.basis]) return [`${JUDGED[c.basis]}${UNSURE[c.confidence] ? ` · ${UNSURE[c.confidence]}` : ''}`, (CONFIDENCE[c.confidence] || CONFIDENCE.none)[1]];
   return c.confidence === 'low' ? ['Measured · uncertain', 'amber'] : ['Measured by tests', 'emerald'];
 }
 
@@ -190,12 +191,14 @@ export default function EvaluationV2({ evaluation, roomId, onShowAnswer = null, 
           const parts = c.parts || {};
           // What the judges made of the candidate's answers about their work, for a coding row.
           const defendWhy = coding ? c.defend_rationale || (c.basis === 'defend' && !(c.facts || []).length ? c.rationale : '') : '';
+          // ...and of their answers about the code they read (Read), for a row no test measures.
+          const readWhy = coding && (c.basis === 'read' || c.basis === 'read+defend') ? c.rationale : '';
           return (
             <React.Fragment key={c.competency_id}>
               {coding && comps[i - 1]?.source !== 'coding' && (
                 <p className="px-5 py-2.5 bg-slate-50/80 flex items-center gap-1.5 text-[11.5px] text-slate-500">
-                  <FlaskConical size={12} className="text-brand-500" /> {v2.defend
-                    ? 'Coding task · hidden tests on the candidate’s final code, blended with independent judges’ ratings of their answers about it (Defend)'
+                  <FlaskConical size={12} className="text-brand-500" /> {v2.defend || v2.read
+                    ? `Coding task · hidden tests on the candidate’s final code, blended with independent judges’ ratings of their answers${v2.read ? ' about code they read without AI (Read)' : ''}${v2.read && v2.defend ? ' and' : ''}${v2.defend ? ' about their own work (Defend)' : ''}`
                     : 'Coding task · measured by the hidden tests on the candidate’s final code, no judges'}
                 </p>
               )}
@@ -213,13 +216,17 @@ export default function EvaluationV2({ evaluation, roomId, onShowAnswer = null, 
                 {coding && parts.tests != null && parts.defend != null && (
                   <p className="mt-1.5 font-mono text-[10.5px] text-slate-500">Tests {fmt(parts.tests)} · Defend answers {fmt(parts.defend)} → {fmt(c.rating)}{share ? ` (${Math.round(share * 100)}% tests)` : ''}</p>
                 )}
-                {coding && c.votes?.length > 0 && <p className="mt-1 font-mono text-[10.5px] text-slate-400" title="Each judge's rating of the Defend answers, in order">Judges of the Defend answers: {votes}</p>}
+                {coding && parts.read != null && parts.defend != null && (
+                  <p className="mt-1.5 font-mono text-[10.5px] text-slate-500">Read answers {fmt(parts.read)} · Defend answers {fmt(parts.defend)} → {fmt(c.rating)}{v2.rules?.read_share ? ` (${Math.round(v2.rules.read_share * 100)}% Read)` : ''}</p>
+                )}
+                {coding && c.votes?.length > 0 && <p className="mt-1 font-mono text-[10.5px] text-slate-400" title="Each judge's rating, in order">Judges of the {c.basis === 'read' ? 'Read' : c.basis === 'read+defend' ? 'Read and Defend' : 'Defend'} answers: {votes}</p>}
                 {c.level_description && <p className="mt-2 text-[13px] text-slate-600"><span className="font-medium text-slate-700">Level {Math.round(c.rating)}:</span> {c.level_description}</p>}
                 {coding ? (
                   <ul className="mt-1.5 space-y-0.5 text-[13px] text-slate-600">
                     {(c.facts || []).map(f => <li key={f} className="flex gap-2"><span className="text-slate-400">·</span>{f}</li>)}
                   </ul>
                 ) : c.rationale && <p className="mt-1 text-[13px] text-slate-600"><span className="font-medium text-slate-700">Why:</span> {c.rationale}</p>}
+                {readWhy && <p className="mt-1 text-[13px] text-slate-600"><span className="font-medium text-slate-700">From the Read answers:</span> {readWhy}</p>}
                 {defendWhy && <p className="mt-1 text-[13px] text-slate-600"><span className="font-medium text-slate-700">From the Defend answers:</span> {defendWhy}</p>}
                 {coding && c.confidence === 'low' && c.caveat && <p className="mt-1.5 text-[13px] text-amber-800">Uncertain: {c.caveat}.</p>}
                 {coding && <ReplayMoments competencyId={c.competency_id} worked={worked} base={replayBase} />}
@@ -246,6 +253,38 @@ export default function EvaluationV2({ evaluation, roomId, onShowAnswer = null, 
           );
         })}
       </Card>
+
+      {v2.read?.questions?.length > 0 && (
+        <Card id="stage-read" title="Reading the code" description="The Read stage: questions about code the candidate read without AI and couldn’t run. Separate judges rated the answers against what each question looks for.">
+          <ol className="space-y-3">
+            {v2.read.questions.map((rq, i) => (
+              <li key={rq.id} className="flex gap-3">
+                <span className="w-6 shrink-0 font-mono text-[11px] text-slate-400 pt-0.5">R{i + 1}</span>
+                <div className="min-w-0">
+                  <p className="text-[13.5px] text-slate-900">{rq.text}</p>
+                  {rq.files?.length > 0 && <p className="mt-0.5 font-mono text-[11px] text-slate-500">{rq.files.join(' · ')}</p>}
+                  {rq.looks_for?.length > 0 && <p className="mt-1 text-[12.5px] text-slate-600">A strong answer covers: {rq.looks_for.join('; ')}</p>}
+                  {rq.turns?.length > 0 && (
+                    <p className="mt-1 flex flex-wrap items-center gap-1.5 text-[11.5px] text-slate-500">
+                      {rq.turns.length === 1 ? 'Their answer:' : `Their answers (${rq.turns.length}, with follow-ups):`}
+                      {rq.turns.map(t => <AnswerChip key={t} turn={t} onShow={onShowAnswer} />)}
+                    </p>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ol>
+          {v2.read.judges?.length > 0 && (
+            <p className="mt-4 pt-3 border-t hairline flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-slate-500">Judges of these answers:
+              {v2.read.judges.map(j => (
+                <span key={j.judge} className="inline-flex items-center gap-1 font-mono text-[10.5px]" title={j.status === 'ok' ? `${j.dropped || 0} unverifiable quote(s) dropped` : j.error}>
+                  {j.status === 'ok' ? <CheckCircle2 size={11} className="text-emerald-600" /> : <CircleSlash size={11} className="text-rose-500" />}{(j.model || j.judge).replace(/^.*\//, '')}
+                </span>
+              ))}
+            </p>
+          )}
+        </Card>
+      )}
 
       {showDefend && v2.defend?.probes?.length > 0 && (
         <Card title="Questions about their work" description="The Defend stage: questions planned from the record of the candidate’s own coding work, each resting on the facts shown. Separate judges rated the answers against that record; the kit’s judges rated only the kit questions.">

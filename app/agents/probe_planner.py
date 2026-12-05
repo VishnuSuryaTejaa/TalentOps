@@ -4,13 +4,15 @@ candidate's own coding work, planned once, when the Defend stage starts.
 Code first turns the coding stage into a work record of numbered facts (work_record):
   T  each ticket they reached: the customer's report, whether they submitted a fix and what the check
      said, and how long it was open. A ticket they never reached isn't mentioned.
+  F  the feature, when they reached the Build stage: F1 its ticket, whether they submitted it and how many
+     of its checks passed, and how long it was open; F2, F3 the plans they wrote for it (the first and last)
   D  their change, hunk by hunk, from the diff kept when their workspace closed
   R  how they used the tests: runs, and test files they added or changed
   H  the hypotheses they wrote for the assistant
   A  their exchanges with the AI assistant: what they asked, what it suggested, what they applied or dismissed
-The model never sees the hidden tests (their names or what they check), the bugs behind tickets they
-didn't fix, or what caused those. What caused a ticket they did fix is given, so the questions can go
-deep on it: they found it themselves.
+The model never sees the hidden or acceptance tests (their names or what they check), the bugs behind
+tickets they didn't fix, or what caused those. What caused a ticket they did fix is given, so the
+questions can go deep on it: they found it themselves.
 
 One call then plans the questions, ranked by how much each answer would reveal, plus one judgment
 scenario; the stage's minutes decide how many. Code checks every question before it's used: the facts it
@@ -38,30 +40,33 @@ SCENARIO_MAX_WORDS = 45
 HUNK_LINES = 16                  # diff lines shown per hunk
 MAX_HUNKS = 8
 MAX_EXCHANGES = 8
-KINDS = ("work", "testing", "assistant", "process", "scenario")
+KINDS = ("work", "build", "testing", "assistant", "process", "scenario")
+MAX_PLANS_SHOWN = 2              # the first and the last version of their feature plan
 
 PLAN_SYSTEM = """You plan the Defend part of a technical interview for the role: {role}. The candidate has just \
-finished a coding exercise: bug tickets from customers in a small orders service, with {assistant}. Defend is a \
-short spoken conversation about THEIR OWN work, to learn whether they understand what they changed and why, how they \
-knew it worked, and how they judged the assistant's help.
+finished a coding exercise in a small orders service: {work}, with {assistant}. Defend is a short spoken \
+conversation about THEIR OWN work, to learn whether they understand what they changed and why, how they knew it \
+worked, and how they judged the assistant's help.
 
 Write {count} questions about their work, ranked by how much each answer would reveal, plus ONE judgment scenario.
 A question that reveals a lot:
 - is about something specific they did, which only someone who understood their own work could answer well;
-- probes a decision: why this change and not another, how they knew it worked, why they applied or dismissed a \
-suggestion, what they'd check next;
-- covers different work from the other questions (another ticket, their testing, the assistant).
+- probes a decision: why this change and not another, why this design, how they knew it worked, why they applied \
+or dismissed a suggestion, what they'd check next;
+- covers different work from the other questions (another ticket, the feature, their testing, the assistant).
 
 Rules:
-- Cite the facts each question is about, by their ids ("T1", "D2", "A3"). Ask only about what the facts show.
+- Cite the facts each question is about, by their ids ("T1", "F1", "D2", "A3"). Ask only about what the facts show.
 - Never reveal or hint at what the facts don't show the candidate: how their work was checked, which tests exist, \
-or what caused a ticket they didn't fix. For a ticket they didn't fix, ask about their approach, not the answer.
+or what caused a ticket they didn't fix. For a ticket they didn't fix, or a feature that wasn't accepted, ask about \
+their approach, not the answer, and never say which rule of the ticket isn't met.
 - Never say or imply whether their work was right or wrong, and never quiz them on a fact you state.
 - Each question is spoken aloud: ONE question, at most 35 words, natural spoken English, no code read out, no lists, \
 at most one short file or function name.
 - "looks_for": 1 to 3 short points a strong answer covers, for the evaluators (never said aloud).
 - "competencies": ids from the list below that the answer gives evidence for.
-- "kind": "work" (their change), "testing", "assistant" (their use of the AI), or "process" (an unfinished ticket).
+- "kind": "work" (their change for a ticket), "build" (the feature: their plan, design and how they built it), \
+"testing", "assistant" (their use of the AI), or "process" (an unfinished ticket or feature).
 - The scenario: one realistic judgment situation on THIS service (pressure to ship, an unclear requirement, a risky \
 suggestion from an assistant), asked as one question of at most 40 words. It cites no facts.
 {spoken}
@@ -147,6 +152,18 @@ def _enclosing(text: str | None, line: int) -> tuple[str, str] | None:
     return None
 
 
+def _places(files: dict[str, str], edits: list[dict[str, Any]]) -> set[tuple[str, str]]:
+    """The (file, function or class) each edit is in, found in the code it applies to."""
+    out: set[tuple[str, str]] = set()
+    for e in edits:
+        text, find = files.get(e.get("file") or "") or "", e.get("find") or ""
+        at = text.find(find) if find else -1
+        where = _enclosing(text, text[:at].count("\n") + 1) if at >= 0 else None
+        if where:
+            out.add((e["file"], where[1]))
+    return out
+
+
 def _first_change(h: dict[str, Any]) -> int:
     """The new-file line of a hunk's first changed line."""
     n = h["start"]
@@ -178,19 +195,43 @@ def _ticket_state(status: str, submits: list[dict[str, Any]]) -> str:
     return f"{head}, and {end}" if end else head
 
 
+def _feature_state(status: str, submits: list[dict[str, Any]]) -> str:
+    """What the candidate was told about their feature, in words: the same as the check showed them."""
+    if status == "done":
+        n = len(submits)
+        return "accepted: every check passed" + (f" on submission {n}" if n > 1 else "")
+    if submits:
+        last = submits[-1]
+        said = ("the service didn't start with their change" if not last.get("started", True)
+                else "every check of the feature passed, but something else broke"
+                if last.get("of") and last.get("checks") == last.get("of") and last.get("regressions")
+                else f"{last.get('checks')} of {last.get('of')} checks passed")
+        head = f"submitted {len(submits)} time{'s' if len(submits) != 1 else ''}; the last check said {said}"
+    else:
+        head = "never submitted"
+    end = {"timed_out": "the stage's time ran out", "skipped": "the coding stage ended while it was open"}.get(status)
+    return f"{head}, and {end}" if end else head
+
+
+_MODE_RANK = {"off": 0, "explain": 1}           # any other mode lets the assistant suggest changes
+
+
 def work_record(fix: dict[str, Any], flow: dict[str, Any] | None, where: tuple[str, str] | None = None) -> dict[str, Any]:
     """Everything the planner and the task judges may know about the candidate's coding work, as facts with ids."""
     from app.rooms import stages
-    from app.workspace import assistant, tasks
+    from app.workspace import assistant, controller, tasks
 
     task_id = fix["task_id"]
     m = tasks.manifest(task_id)
-    stage = next((s for s in (flow or {}).get("stages") or [] if s["type"] == "fix"), {})
-    began = stages.parse_time(stage.get("started_at"))
-    items = {it["id"]: it for it in stage.get("items") or []}
+    work = [s for s in (flow or {}).get("stages") or [] if s["type"] in controller.WORK_TYPES]
+    stage = next((s for s in work if s["type"] == "fix"), {})
+    began = min((t for t in (stages.parse_time(s.get("started_at")) for s in work) if t), default=None)
+    items = {it["id"]: it for s in work for it in s.get("items") or []}
     runs = fix.get("runs") or []
+    repo = tasks.repo_files(task_id)
     facts: list[dict[str, Any]] = []
     tickets: list[dict[str, Any]] = []
+    fixed_places: dict[tuple[str, str], int] = {}
 
     for n, t in enumerate(fix.get("tickets") or [], start=1):
         item = items.get(t["item"]) or {}
@@ -207,15 +248,46 @@ def work_record(fix: dict[str, Any], flow: dict[str, Any] | None, where: tuple[s
         if fixed:          # they found it, so the questions (and the judges) may go deep on the cause
             entry.update(bug=t["bug"], category=b.get("category"), cause=b.get("root_cause"),
                          files=sorted({e["file"] for e in b.get("edits") or []}), probes=list(b.get("probes") or []))
+            for place in _places(repo, b.get("edits") or []):
+                fixed_places[place] = n
         tickets.append(entry)
         took = f", open for {open_min:g} minutes" if open_min is not None else ""
         facts.append({"id": f"T{n}", "kind": "ticket", "ticket": n, "at": item.get("unlocked_at"),
                       "text": f"Ticket {n}, “{shown['title']}”: {_ticket_state(status, submits)}{took}. "
                               f"The customer's report: {_clip(shown['body'], 320)}"})
 
+    feature = None
+    feat = fix.get("feature")
+    item = items.get(feat["item"]) if feat else None
+    if feat and item and item.get("status") not in (None, "locked", "not_reached"):
+        spec = tasks.feature(task_id, feat["id"])
+        shown = tasks.feature_ticket(task_id, feat["id"])
+        n = feat["n"]
+        opened = stages.parse_time(item.get("unlocked_at"))
+        submits = [r for r in runs if r.get("kind") == "submit" and r.get("feature") == n]
+        open_min = _minutes(opened, stages.parse_time(item.get("ended_at")))
+        plans = feat.get("plans") or []
+        feature = {"n": n, "id": feat["id"], "title": shown["title"], "status": item["status"],
+                   "accepted": item["status"] == "done", "submits": len(submits), "minutes": open_min,
+                   "plans": len(plans), "files": sorted({e["file"] for e in spec.get("reference") or []}),
+                   "probes": list(spec.get("probes") or [])}
+        took = f", open for {open_min:g} minutes" if open_min is not None else ""
+        facts.append({"id": "F1", "kind": "feature", "ticket": n, "at": item.get("unlocked_at"),
+                      "text": f"The feature to build (ticket {n}), “{shown['title']}”: "
+                              f"{_feature_state(item['status'], submits)}{took}. The ticket: {_clip(shown['body'], 700)}"})
+        kept_plans = plans if len(plans) <= MAX_PLANS_SHOWN else [plans[0], plans[-1]]
+        for k, p in enumerate(kept_plans, start=2):
+            which = ("Their plan" if len(plans) == 1 else "Their first plan" if p is plans[0]
+                     else f"Their last plan (version {len(plans)})")
+            at = _minutes(opened, stages.parse_time(p.get("at")))
+            facts.append({"id": f"F{k}", "kind": "plan", "ticket": n, "at": p.get("at"),
+                          "text": f"{which} for the feature" + (f", {at:g} minutes after it opened" if at is not None else "")
+                                  + f": “{_clip(p.get('text'), 400)}”"})
+
     final = fix.get("final") or {}
     kept = final.get("files") or {}
     fixed_files = {f: tk["n"] for tk in tickets if tk["fixed"] for f in tk.get("files") or []}
+    feature_files = {f: feature["n"] for f in (feature or {}).get("files") or []}
     all_hunks = hunks(final.get("patch") or "")
     for k, h in enumerate(all_hunks[:MAX_HUNKS], start=1):
         at = _first_change(h)
@@ -226,8 +298,13 @@ def work_record(fix: dict[str, Any], flow: dict[str, Any] | None, where: tuple[s
         label = f"{h['path']}" + (f", in the {where_in[0]} {where_in[1]}" if where_in else "") + f", line {at}"
         fact = {"id": f"D{k}", "kind": "diff", "path": h["path"], "line": at, "in": list(where_in) if where_in else None,
                 "test": tasks.is_test_file(h["path"]), "text": f"Their change to {label}:\n{text}"}
-        if h["path"] in fixed_files:
-            fact["ticket"] = fixed_files[h["path"]]
+        # Whose change it is: a fixed bug's when it's in that bug's function, else the feature's when the
+        # feature touches the file (both can touch one file), else the fixed bug's that touches the file.
+        owner = fixed_places.get((h["path"], where_in[1])) if where_in else None
+        if owner is None:
+            owner = feature_files.get(h["path"], fixed_files.get(h["path"]))
+        if owner is not None:
+            fact["ticket"] = owner
         facts.append(fact)
     if len(all_hunks) > MAX_HUNKS:
         facts.append({"id": f"D{MAX_HUNKS + 1}", "kind": "diff", "path": None,
@@ -257,7 +334,8 @@ def work_record(fix: dict[str, Any], flow: dict[str, Any] | None, where: tuple[s
         facts.append({"id": "R2", "kind": "tests", "path": (added or changed_tests)[0], "text": "They " + " and ".join(parts) + "."})
 
     st = fix.get("assistant") or {}
-    policy = (st.get("policy") or {}).get("mode") or stage.get("ai_policy") or "off"
+    modes = [p.get("mode") for p in [*(st.get("earlier") or []), st.get("policy") or {}] if p.get("mode")]
+    policy = max(modes or [stage.get("ai_policy") or "off"], key=lambda x: _MODE_RANK.get(x, 2))
     k = 0
     for n_ticket, entries in sorted((st.get("hypotheses") or {}).items(), key=lambda kv: int(kv[0])):
         for h in entries:
@@ -268,10 +346,12 @@ def work_record(fix: dict[str, Any], flow: dict[str, Any] | None, where: tuple[s
                                   + (f", {at:g} minutes in" if at is not None else "") + f": “{_clip(h.get('text'), 240)}”"})
     exchanges = assistant.exchanges(where) if where and policy != "off" else []
     for e in exchanges[:MAX_EXCHANGES]:
-        said = f"{e['label']} (ticket {e.get('ticket') or '-'}, {e.get('mode')} mode): they asked “{_clip(e.get('message'), 200)}”"
+        building = e.get("stage") == "build"
+        about = "the feature" if building else f"ticket {e.get('ticket') or '-'}"
+        said = f"{e['label']} ({about}, {e.get('mode')} mode): they asked “{_clip(e.get('message'), 200)}”"
         reply = _clip(e.get("reply"), 260)
         if e.get("withheld"):
-            said += ". The assistant held back code until they wrote a hypothesis"
+            said += f". The assistant held back code until they wrote {'a plan' if building else 'a hypothesis'}"
         if reply:
             said += f". It answered: “{reply}”"
         for p in e.get("patches") or []:
@@ -288,7 +368,7 @@ def work_record(fix: dict[str, Any], flow: dict[str, Any] | None, where: tuple[s
     patches = [p for e in exchanges for p in e.get("patches") or []]
     return {
         "task_id": task_id, "task_title": m["title"], "task_summary": m.get("summary") or "",
-        "facts": facts, "tickets": tickets,
+        "facts": facts, "tickets": tickets, "feature": feature, "reached": controller.reached(flow),
         "changed": list(final.get("changed") or []) + list(final.get("added") or []),
         "tests": {"runs": len(test_runs), "added": added, "changed": changed_tests},
         "assistant": {"mode": policy, "used": len(exchanges), "applied": sum(p.get("status") == "applied" for p in patches),
@@ -308,13 +388,14 @@ def facts_block(record: dict[str, Any], ids: list[str] | None = None) -> str:
 # ── what the model may not say ───────────────────────────────────────────────
 
 def _secrets(record: dict[str, Any]) -> list[str]:
-    """Words a question must not contain: every hidden test's name, and the identifiers in the code of a bug
-    they didn't fix that the record doesn't show them (e.g. a function they never touched)."""
+    """Words a question must not contain: every hidden and acceptance test's name, and the identifiers in the
+    code of a bug they didn't fix that the record doesn't show them (e.g. a function they never touched)."""
     from app.workspace import tasks
     m = tasks.manifest(record["task_id"])
     shown = facts_block(record).lower()
     fixed = {tk.get("bug") for tk in record.get("tickets") or [] if tk.get("fixed")}
     words = {t.lower() for b in m["bugs"] for t in b.get("hidden_tests") or []}
+    words |= {t.lower() for f in m.get("features") or [] for t in f.get("acceptance_tests") or []}
     for b in m["bugs"]:
         if b["id"] in fixed:
             continue
@@ -363,8 +444,9 @@ def _looks_for(raw: Any) -> list[str]:
     return [_clip(x, 200) for x in (raw if isinstance(raw, list) else []) if isinstance(x, str) and x.strip()][:3]
 
 
-DEFAULT_COMPETENCIES = {"work": ("debugging", "code_reading"), "process": ("debugging", "code_reading"),
-                        "testing": ("testing",), "assistant": ("ai_judgment",), "scenario": ("debugging", "testing")}
+DEFAULT_COMPETENCIES = {"work": ("debugging", "code_reading"), "build": ("building", "code_reading"),
+                        "process": ("debugging", "code_reading"), "testing": ("testing",), "assistant": ("ai_judgment",),
+                        "scenario": ("debugging", "testing")}
 
 
 def _question(text: Any, max_words: int) -> str | None:
@@ -428,21 +510,55 @@ def fallback_probes(record: dict[str, Any], allowed: list[str]) -> list[dict[str
     facts = record.get("facts") or []
     diffs = [f for f in facts if f["kind"] == "diff" and f.get("path") and not f.get("test")]
     tickets = record.get("tickets") or []
+    feature = record.get("feature")
 
-    def add(text: str, cites: list[str], kind: str, looks_for: list[str]) -> None:
+    def add(text: str, cites: list[str], kind: str, looks_for: list[str], comps: tuple[str, ...] = ()) -> None:
         out.append({"text": _spoken(text, SCENARIO_MAX_WORDS), "cites": cites, "kind": kind, "by": "fallback",
-                    "looks_for": looks_for, "competencies": _competencies(None, allowed, kind)})
+                    "looks_for": looks_for,
+                    "competencies": [c for c in comps if c in allowed] or _competencies(None, allowed, kind)})
 
-    for tk in [t for t in tickets if t["fixed"]][:2]:
-        d = next((f for f in diffs if f.get("ticket") == tk["n"]), None) or (diffs[0] if diffs else None)
-        place = (f"the {d['in'][1]} {d['in'][0]} in {_short_path(d['path'])}" if d and d.get("in")
-                 else _short_path(d["path"]) if d else None)
+    def place_of(n: int) -> tuple[dict[str, Any] | None, str | None]:
+        d = next((f for f in diffs if f.get("ticket") == n), None)
+        return d, (f"the {d['in'][1]} {d['in'][0]} in {_short_path(d['path'])}" if d and d.get("in")
+                   else _short_path(d["path"]) if d else None)
+
+    def fixed_ticket(tk: dict[str, Any]) -> None:
+        d, place = place_of(tk["n"])
+        if d is None and not feature and diffs:
+            d, place = diffs[0], (f"the {diffs[0]['in'][1]} {diffs[0]['in'][0]} in {_short_path(diffs[0]['path'])}"
+                                  if diffs[0].get("in") else _short_path(diffs[0]["path"]))
         text = (f"For ticket {tk['n']}, you changed {place}. Walk me through what was going wrong there, and how you "
                 "knew your change fixed it?" if place else
                 f"Walk me through ticket {tk['n']}: what was going wrong, and how did you know your fix worked?")
         add(text, [f"T{tk['n']}"] + ([d["id"]] if d else []), "work",
             ["Names what was actually wrong, in their own words", "Explains why the change fixes it, not just that it does",
              "Says how they confirmed it: a test, a reproduction, a run"])
+
+    def built_feature() -> None:
+        d, place = place_of(feature["n"])
+        if feature.get("accepted"):
+            text = (f"For the feature, you changed {place}. Walk me through your design: why there, and how did you "
+                    "make sure it met each rule in the ticket?" if place else
+                    "Walk me through how you built the feature: where did you put it, and how did you make sure it "
+                    "met each rule in the ticket?")
+            add(text, ["F1"] + ([d["id"]] if d else []), "build",
+                ["Explains where the change lives and why there, not just what it does",
+                 "Ties the rules in the ticket to their code or their tests", "Names a trade-off or an edge case they weighed"],
+                ("building", "code_reading"))
+        else:
+            lead = ("Let's talk about the feature. Where had you got to when time ran out" if feature.get("status") == "timed_out"
+                    else "Let's talk about the feature. What had you built so far")
+            add(f"{lead}, which part of the ticket was hardest, and what would you do next?", ["F1"], "process",
+                ["Says concretely what they built and what was left", "Names the hard part and why it was hard",
+                 "Has a sensible next step, including how they'd test it"], ("building",))
+
+    fixed = [t for t in tickets if t["fixed"]]
+    for tk in fixed[:1]:
+        fixed_ticket(tk)
+    if feature:
+        built_feature()
+    for tk in fixed[1:2]:
+        fixed_ticket(tk)
     for tk in [t for t in tickets if not t["fixed"]][:1]:
         lead = (f"Let's talk about ticket {tk['n']}. Where had you got to when time ran out" if tk["status"] == "timed_out"
                 else f"Let's talk about ticket {tk['n']}. What had you tried")
@@ -452,16 +568,24 @@ def fallback_probes(record: dict[str, Any], allowed: list[str]) -> list[dict[str
     tests = record.get("tests") or {}
     if tests.get("added"):
         f = next((x for x in facts if x["kind"] == "diff" and x.get("test")), None)
-        add(f"You added a test in {_short_path(tests['added'][0])}. What does it check, and would it have caught the "
-            "original problem?", ["R2"] + ([f["id"]] if f else []), "testing",
+        ask = ("what kind of mistake would make it fail" if feature else "would it have caught the original problem")
+        add(f"You added a test in {_short_path(tests['added'][0])}. What does it check, and {ask}?",
+            ["R2"] + ([f["id"]] if f else []), "testing",
             ["Says what the test asserts", "Explains whether it fails on the original code", "Mentions the edge cases around it"])
     elif tests.get("runs"):
-        add("How did you decide your fix was done? What did you run or check before you were confident?", ["R1"], "testing",
+        done = "your work" if feature else "your fix"
+        add(f"How did you decide {done} was done? What did you run or check before you were confident?", ["R1"], "testing",
             ["Names a concrete check: a test run, a reproduction, an edge case", "Knows what the visible tests do and don't cover"])
     else:
         add("You didn't run the tests during the exercise. How would you check a change like yours before it ships?",
             ["R1"], "testing", ["Names a concrete way to verify: a test that reproduces the bug, then the suite",
                                 "Mentions the edge cases around the change"])
+    plans = [f for f in facts if f["kind"] == "plan"]
+    if feature and plans:
+        add("Before building the feature you wrote a plan. How closely did you follow it, and what changed once you "
+            "were in the code?", ["F1", plans[-1]["id"]], "build",
+            ["Compares the plan with what they actually built", "Explains why the plan changed, or why it didn't need to",
+             "Says how the plan covered testing"], ("building", "testing"))
     a = record.get("assistant") or {}
     ex = [f for f in facts if f["kind"] == "assistant" and re.fullmatch(r"A\d+", f["id"])]
     if a.get("applied"):
@@ -476,12 +600,17 @@ def fallback_probes(record: dict[str, Any], allowed: list[str]) -> list[dict[str
     elif ex:
         add("You asked the assistant for help along the way. How did its answer change what you did next?", [ex[0]["id"]],
             "assistant", ["Says what they took from it and what they checked themselves"])
-    for tk in [t for t in tickets if t["fixed"]][:1]:
+    for tk in fixed[:1]:
         for p in tk.get("probes") or []:
             text = _question(p, MAX_WORDS)
             if text:
                 add(text, [f"T{tk['n']}"], "work", ["Answers from their own reasoning about this ticket"])
                 break
+    for p in (feature or {}).get("probes") or []:
+        text = _question(p, MAX_WORDS)
+        if text:
+            add(text, ["F1"], "build", ["Answers from their own reasoning about the feature"], ("building",))
+            break
     return [p for p in out if p["cites"]]
 
 
@@ -492,8 +621,8 @@ def fallback_scenario(record: dict[str, Any], allowed: list[str]) -> dict[str, A
         looks_for = ["Won't ship code they can't explain", "Would read it, reproduce the problem and test the edge cases"]
         comps = [c for c in ("ai_judgment", "testing") if c in allowed]
     else:
-        text = ("Say a manager wants your fix shipped in ten minutes, but one edge case in the ticket is still unclear "
-                "to you. What would you do?")
+        text = (f"Say a manager wants your {'fix' if record.get('tickets') else 'feature'} shipped in ten minutes, but "
+                "one edge case in the ticket is still unclear to you. What would you do?")
         looks_for = ["Weighs the risk instead of just shipping or refusing",
                      "Clarifies the requirement or adds a quick test for the edge case", "Communicates the trade-off"]
         comps = [c for c in ("testing", "debugging") if c in allowed]
@@ -510,11 +639,18 @@ def question_count(seconds: int | None) -> int:
 
 
 def competencies_for(record: dict[str, Any]) -> list[dict[str, Any]]:
-    """The task's competencies Defend can give evidence for. Judgment with AI only when they used the assistant."""
+    """The task's competencies Defend can give evidence for: judgment with AI only when they used the
+    assistant, building only when they reached the feature, debugging not when the feature was all they reached."""
     from app.workspace import tasks
     comps = tasks.manifest(record["task_id"]).get("competencies") or []
-    used = (record.get("assistant") or {}).get("used")
-    return [c for c in comps if c["id"] != "ai_judgment" or used]
+    drop = set()
+    if not (record.get("assistant") or {}).get("used"):
+        drop.add("ai_judgment")
+    if not record.get("feature"):
+        drop.add("building")
+    elif not record.get("tickets"):
+        drop.add("debugging")
+    return [c for c in comps if c["id"] not in drop]
 
 
 def competency_names(record: dict[str, Any]) -> dict[str, str]:
@@ -538,6 +674,10 @@ def _prompt(record: dict[str, Any], comps: list[dict[str, Any]], count: int, sec
         if ideas:
             parts.append("QUESTION IDEAS FROM THE TASK'S AUTHORS for those tickets (adapt them to what they did, or ignore):\n"
                          + "\n".join(ideas))
+    feature = record.get("feature")
+    if feature and feature.get("probes"):
+        parts.append("QUESTION IDEAS FROM THE TASK'S AUTHORS for the feature (adapt them to what they did, or ignore):\n"
+                     + "\n".join(f"- {p}" for p in feature["probes"]))
     if guidance:
         parts.append("THE HIRING TEAM WATCHING ASKED YOU TO COVER THIS (make your first question do it, in your own words, "
                      "never mentioning them):\n" + "\n".join(f"- {_clip(g, 400)}" for g in guidance))
@@ -592,8 +732,10 @@ async def plan_probes(record: dict[str, Any], *, role_title: str, seconds: int |
     count = question_count(seconds)
     guidance = [g.strip() for g in guidance or [] if g and g.strip()]
     assistant_mode = (record.get("assistant") or {}).get("mode") or "off"
+    work = ("bug tickets from customers, then a small feature to build" if record.get("tickets") and record.get("feature")
+            else "a small feature to build" if record.get("feature") else "bug tickets from customers")
     system = PLAN_SYSTEM.format(
-        role=role_title or "this role", count=count, spoken=_SPOKEN,
+        role=role_title or "this role", count=count, spoken=_SPOKEN, work=work,
         assistant={"off": "no AI assistant", "explain": "an AI assistant that could explain but never write code"}.get(
             assistant_mode, "an AI assistant that could suggest changes for them to review"))
     messages = [{"role": "system", "content": system},

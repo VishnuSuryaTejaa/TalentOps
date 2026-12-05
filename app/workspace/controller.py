@@ -1,18 +1,26 @@
-"""The Fix stage: a coding workspace with a ladder of bug tickets (docs/INTERVIEW_V2_PLAN.md §4).
+"""The coding workspace's stages (docs/INTERVIEW_V2_PLAN.md §4): Fix, a ladder of bug tickets, and
+Build, a small feature ticket.
 
 Shared by interviews (state in the room's session) and staff practice (state in the document store).
-A "fix" record holds the workspace (service.py), which bug sits behind each ticket, and a log of test
-runs and submissions. The stage clock and the ladder itself live in the stage plan (stages.py).
+A "fix" record holds the workspace (service.py), which bug sits behind each ticket, the feature once
+the Build stage starts, and a log of test runs and submissions. The stage clocks and the ladder itself
+live in the stage plan (stages.py). When Build follows Fix it continues in the same workspace: the
+candidate builds the feature on the code as they left it (the task's validation proves the feature's
+checks don't depend on which bugs are still there).
 
-    open_fix()    a box with every ticket's bug injected; the first ticket opens
-    view()        what the candidate sees: tickets (customer text only), the clock, recent runs
+    open_fix()    a box with every ticket's bug injected; the first ticket opens (or, for a workspace
+                  that opens at Build, the feature)
+    view()        what the candidate sees: tickets (customer text only), the feature, the clock, recent runs
     run_tests()   the visible tests, as often as needed (rate-limited)
-    submit()      "I've fixed this ticket": the ticket's hidden tests run in a separate, fresh box.
+    submit()      Fix: "I've fixed this ticket": the ticket's hidden tests run in a separate, fresh box.
                   When they pass and nothing else broke, the next ticket opens. Hidden test names
                   never leave the server; the candidate only learns fixed / not yet / broke something.
-    done()        the candidate ends the stage early
-    finish()      keep the final files and diff, then delete the box (however the stage ended)
-    staff_view()  for observers: the same, plus the bug behind each ticket
+                  Build: the feature's acceptance tests run the same way, once the candidate has written
+                  a plan; they learn how many checks pass, never which.
+    plan()        Build: the candidate's short plan for the feature (every version is kept)
+    done()        the candidate ends the stage early (in Fix, Build then starts)
+    finish()      keep the final files and diff, then delete the box (however the last stage ended)
+    staff_view()  for observers: the same, plus the bug behind each ticket and the feature's plans
 
 The restricted AI assistant (assistant.py) runs through the same entry point, perform().
 """
@@ -33,6 +41,9 @@ MIN_SUBMIT_INTERVAL_S = 10
 RUNS_SHOWN = 12
 FINAL_FILES_LIMIT = 300_000            # bytes of changed files kept with the interview; beyond that, the diff only
 EVENTS_GRACE_SEC = 600                 # the browser's last event batch may arrive a little after the stage ends
+WORK_TYPES = ("fix", "build")          # the stages that run in the workspace
+MIN_PLAN_CHARS = 15
+MAX_PLAN_CHARS = 800
 
 
 class FixError(Exception):
@@ -49,16 +60,42 @@ def fix_stage(flow: dict[str, Any]) -> dict[str, Any] | None:
     return next((s for s in (flow or {}).get("stages") or [] if s["type"] == "fix"), None)
 
 
+def build_stage(flow: dict[str, Any]) -> dict[str, Any] | None:
+    return next((s for s in (flow or {}).get("stages") or [] if s["type"] == "build"), None)
+
+
+def work_stage(flow: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The coding stage the workspace is in: the current one while it runs, otherwise the last one that
+    started (or, before any has, the first)."""
+    current = stages.current(flow)
+    if current and current["type"] in WORK_TYPES:
+        return current
+    work = [s for s in (flow or {}).get("stages") or [] if s["type"] in WORK_TYPES]
+    started = [s for s in work if s.get("started_at")]
+    return started[-1] if started else (work[0] if work else None)
+
+
 def is_active(flow: dict[str, Any] | None) -> bool:
     current = stages.current(flow)
-    return bool(current and current["type"] == "fix")
+    return bool(current and current["type"] in WORK_TYPES)
+
+
+def is_building(flow: dict[str, Any] | None) -> bool:
+    current = stages.current(flow)
+    return bool(current and current["type"] == "build")
+
+
+def reached(flow: dict[str, Any] | None) -> list[str]:
+    """The coding stages the candidate got to, in order ("fix", "build")."""
+    return [s["type"] for s in (flow or {}).get("stages") or []
+            if s["type"] in WORK_TYPES and s.get("started_at") and s.get("end_reason") != "not_available"]
 
 
 def accepts_events(flow: dict[str, Any] | None, now: dt.datetime | None = None) -> bool:
-    """The event log takes batches while the coding stage runs and for a short grace after it ends,
-    counted from when it really ended: a stage whose time ran out long ago counts from its deadline
+    """The event log takes batches while a coding stage runs and for a short grace after the last one
+    ends, counted from when it really ended: a stage whose time ran out long ago counts from its deadline
     even if nobody has looked since, so a page reopened hours later can't add to the log."""
-    stage = fix_stage(flow)
+    stage = work_stage(flow)
     if not stage or not stage.get("started_at"):
         return False
     end = stages.parse_time(stage.get("ended_at")) or stages.parse_time(stage.get("deadline"))
@@ -76,27 +113,85 @@ def tickets_for(task_id: str, stage: dict[str, Any]) -> list[dict[str, str]]:
     return [{"item": item["id"], "bug": b} for item, b in zip(stage["items"], bugs)]
 
 
-async def open_fix(name: str, task_id: str, flow: dict[str, Any], *, prefix: str = "iv", runner: Any = None) -> dict[str, Any]:
+def planned_tickets(task_id: str, flow: dict[str, Any]) -> list[dict[str, str]]:
+    """The bug tickets the workspace holds: the Fix stage's, unless that stage already ended without one
+    (a workspace that couldn't open in Fix and opens at Build has no bugs)."""
+    stage = fix_stage(flow)
+    return tickets_for(task_id, stage) if stage and stage["status"] in ("pending", "active") else []
+
+
+def feature_for(task_id: str) -> str:
+    """The Build stage's feature: the first validated one, in the task's order."""
+    m = tasks.manifest(task_id)
+    order = ((m.get("stages") or {}).get("build") or {}).get("features") or [f["id"] for f in m.get("features") or []]
+    proven = set(tasks.validated_features(task_id))
+    found = next((f for f in order if f in proven), None)
+    if found is None:
+        raise FixError(503, "This coding task doesn't have a validated feature for the Build stage.")
+    return found
+
+
+def sync_work(fix: dict[str, Any], flow: dict[str, Any]) -> bool:
+    """When the Build stage has started, hand out its feature ticket (once) and switch the assistant to
+    Build's rules. A task without a validated feature (it changed since the interview was scheduled)
+    skips the stage. Returns whether anything changed."""
     stage = stages.current(flow)
-    if not stage or stage["type"] != "fix":
+    if not stage or stage["type"] != "build" or fix.get("feature"):
+        return False
+    now = _now()
+    try:
+        feature_id = feature_for(fix["task_id"])
+    except (FixError, tasks.TaskError):
+        stages.complete(flow, now, "not_available")
+        return True
+    fix["feature"] = {"id": feature_id, "item": stage["items"][0]["id"], "n": len(fix["tickets"]) + 1, "plans": [],
+                      "opened_at": now.isoformat()}
+    assistant.enter_stage(assistant.record(fix, flow), fix["task_id"], stage)
+    return True
+
+
+async def open_fix(name: str, task_id: str, flow: dict[str, Any], *, prefix: str = "iv", runner: Any = None) -> dict[str, Any]:
+    """Open the workspace when the first coding stage starts. It lasts through every coding stage that follows."""
+    stage = stages.current(flow)
+    if not stage or stage["type"] not in WORK_TYPES:
         raise FixError(409, "The coding stage isn't running.")
-    tickets = tickets_for(task_id, stage)
+    tickets = planned_tickets(task_id, flow)
+    if stage["type"] == "build":
+        feature_for(task_id)                              # before a box is made for nothing
     left = stages.time_left(flow, _now()) or stage["budget_s"]
-    workspace = await service.open_workspace(name, task_id, [t["bug"] for t in tickets], minutes=left // 60 + 1,
-                                             runner=runner, prefix=prefix)
-    return {"task_id": task_id, "workspace": workspace, "tickets": tickets, "runs": [],
-            "assistant": assistant.initial(task_id, stage),
-            "token": secrets.token_urlsafe(24), "opened_at": _now().isoformat(), "closed": False}
+    later = sum(s["budget_s"] for s in flow["stages"][flow["index"] + 1:] if s["type"] in WORK_TYPES)
+    workspace = await service.open_workspace(name, task_id, [t["bug"] for t in tickets],
+                                             minutes=(left + later) // 60 + 1, runner=runner, prefix=prefix)
+    fix = {"task_id": task_id, "workspace": workspace, "tickets": tickets, "runs": [],
+           "assistant": assistant.initial(task_id, stage),
+           "token": secrets.token_urlsafe(24), "opened_at": _now().isoformat(), "closed": False}
+    sync_work(fix, flow)
+    return fix
 
 
 def _ticket_number(fix: dict[str, Any], item_id: str) -> int:
     return next(n for n, t in enumerate(fix["tickets"], start=1) if t["item"] == item_id)
 
 
+def _item(flow: dict[str, Any], item_id: str) -> dict[str, Any]:
+    return next((it for s in flow.get("stages") or [] for it in s.get("items") or [] if it["id"] == item_id), {})
+
+
+def feature_view(fix: dict[str, Any], flow: dict[str, Any]) -> dict[str, Any] | None:
+    """The feature ticket as the candidate sees it, with their latest plan."""
+    f = fix.get("feature")
+    if not f:
+        return None
+    plans = f.get("plans") or []
+    return {"n": f["n"], "status": _item(flow, f["item"]).get("status", "locked"),
+            **tasks.feature_ticket(fix["task_id"], f["id"]),
+            "plan": plans[-1]["text"] if plans else None, "plans": len(plans)}
+
+
 def view(fix: dict[str, Any], flow: dict[str, Any], now: dt.datetime | None = None) -> dict[str, Any]:
     now = now or _now()
-    stage = fix_stage(flow)
-    status = {it["id"]: it["status"] for it in stage.get("items") or []}
+    stage = work_stage(flow) or {}
+    status = {it["id"]: it["status"] for it in (fix_stage(flow) or {}).get("items") or []}
     tickets = []
     for n, t in enumerate(fix["tickets"], start=1):
         state = status.get(t["item"], "locked")
@@ -104,22 +199,30 @@ def view(fix: dict[str, Any], flow: dict[str, Any], now: dt.datetime | None = No
         tickets.append({"n": n, "status": state, **(tasks.ticket(fix["task_id"], t["bug"]) if shown else {})})
     m = tasks.manifest(fix["task_id"])
     active = is_active(flow)
+    i = (flow or {}).get("index", -1)
+    after = flow["stages"][i + 1] if active and 0 <= i < len(flow["stages"]) - 1 else None
     return {"task": {"id": m["id"], "title": m["title"], "summary": m.get("summary")},
-            "tickets": tickets,
-            "stage": {"active": active, "status": stage["status"], "end_reason": stage.get("end_reason"),
+            "tickets": tickets, "feature": feature_view(fix, flow),
+            "stage": {"type": stage.get("type"), "label": stage.get("label"), "active": active,
+                      "status": stage.get("status"), "end_reason": stage.get("end_reason"),
                       "remaining_s": stages.time_left(flow, now) if active else 0,
-                      "minutes": stage["budget_s"] // 60, "ai_policy": stage.get("ai_policy")},
+                      "minutes": int(stage.get("budget_s") or 0) // 60, "ai_policy": stage.get("ai_policy"),
+                      "next": after["type"] if after and after["type"] in WORK_TYPES else None},
             "runs": [{k: v for k, v in r.items() if k != "t"} for r in fix["runs"][-RUNS_SHOWN:]],
             "assistant": assistant.summary(fix, flow),
             "closed": bool(fix.get("closed"))}
 
 
 def staff_view(fix: dict[str, Any], flow: dict[str, Any]) -> dict[str, Any]:
-    """For observers and reviewers: which bug is behind each ticket, and how the candidate did."""
+    """For observers and reviewers: which bug is behind each ticket, the feature's plans, and how the
+    candidate did."""
     out = view(fix, flow)
     for t, record in zip(out["tickets"], fix["tickets"]):
         b = tasks.bug(fix["task_id"], record["bug"])
         t.update(bug_title=b["title"], difficulty=b["difficulty"], ticket_title=b["ticket"]["title"])
+    if out["feature"]:
+        f = fix["feature"]
+        out["feature"].update(id=f["id"], plan_history=[{"text": p["text"], "at": p["at"]} for p in f.get("plans") or []])
     final = fix.get("final") or {}
     out["final"] = {k: final.get(k) for k in ("changed", "added", "deleted", "error")} if final else None
     out["assistant"] = {**out["assistant"], **(assistant.staff_summary(fix) or {})}
@@ -147,9 +250,12 @@ async def run_tests(fix: dict[str, Any], flow: dict[str, Any], runner: Any = Non
 
 
 async def submit(fix: dict[str, Any], flow: dict[str, Any], runner: Any = None) -> dict[str, Any]:
-    """Check the open ticket with its hidden tests, in a fresh box that is deleted afterwards."""
+    """Check the open ticket with its hidden tests (or, in Build, the feature with its acceptance tests),
+    in a fresh box that is deleted afterwards."""
     _require_active(flow)
     _rate_limit(fix, "submit", MIN_SUBMIT_INTERVAL_S)
+    if is_building(flow):
+        return await submit_feature(fix, flow, runner)
     stage = fix_stage(flow)
     item = next((it for it in stage["items"] if it["status"] == "active"), None)
     if item is None:
@@ -171,8 +277,10 @@ async def submit(fix: dict[str, Any], flow: dict[str, Any], runner: Any = None) 
                         "bug_fixed": bug_fixed, "regressions": len(broken), "started": out["started"]})
     if fixed:
         stages.item_done(flow, _now(), item["id"])
-        more = n < len(fix["tickets"]) and is_active(flow)
-        message = f"Ticket {n} is fixed." + (f" Ticket {n + 1} is open." if more else " That was the last ticket.")
+        more = n < len(fix["tickets"]) and (stages.current(flow) or {}).get("type") == "fix"
+        message = f"Ticket {n} is fixed." + (f" Ticket {n + 1} is open." if more else
+                                              " That was the last ticket. Next is a small feature: its ticket is "
+                                              "on your screen." if is_building(flow) else " That was the last ticket.")
     elif not out["started"]:
         message = "The service doesn't start with your changes. Run the tests to see why."
     elif bug_fixed:
@@ -180,6 +288,77 @@ async def submit(fix: dict[str, Any], flow: dict[str, Any], runner: Any = None) 
     else:
         message = f"The problem in ticket {n} isn't fixed yet."
     return {"fixed": fixed, "ticket": n, "item": item["id"], "message": message}
+
+
+def _every_bug_test(task_id: str) -> set[str]:
+    return {t for b in tasks.manifest(task_id)["bugs"] for t in b["hidden_tests"]}
+
+
+async def submit_feature(fix: dict[str, Any], flow: dict[str, Any], runner: Any = None) -> dict[str, Any]:
+    """Check the feature: its acceptance tests and the hidden tests, in a fresh box. It's accepted when
+    every check passes and nothing else broke (tests that fail because a Fix bug is still there don't
+    count). The candidate learns how many checks pass, never which ones."""
+    f = fix.get("feature")
+    stage = stages.current(flow) or {}
+    item = next((it for it in stage.get("items") or [] if it["status"] == "active"), None)
+    if not f or item is None or item["id"] != f["item"]:
+        raise FixError(409, "There's no open feature.")
+    if not f.get("plans"):
+        raise FixError(409, "Write your plan first: a few lines on what you'll change and how you'll test it.")
+    task_id = fix["task_id"]
+    files = tasks.grading_files(task_id, await service.current_files(fix["workspace"], runner), acceptance=True)
+    box = fix["workspace"]["box"]["name"]
+    out = await service.run_suite(task_id, files, [tasks.HIDDEN_DIR, tasks.ACCEPTANCE_DIR],
+                                  name=f"chk-{box}-{secrets.token_hex(3)}", runner=runner)
+    checks = tasks.acceptance_results(task_id, f["id"], out["cases"])
+    hidden = tasks.official_results(task_id, out["cases"], hidden_only=True)
+    every_bug_test = _every_bug_test(task_id)
+    broken = sorted(name for name, ok in hidden.items() if not ok and name not in every_bug_test)
+    passing = sum(1 for ok in checks.values() if ok)
+    built = bool(out["started"] and out["cases"] and checks and all(checks.values()))
+    accepted = built and not broken
+    fix["runs"].append({"kind": "submit", "at": _now().isoformat(), "t": time.time(), "feature": f["n"],
+                        "accepted": accepted, "checks": passing, "of": len(checks), "regressions": len(broken),
+                        "started": out["started"]})
+    if accepted:
+        stages.item_done(flow, _now(), item["id"])
+        message = "The feature works: every check passes."
+    elif not out["started"]:
+        message = "The service doesn't start with your changes. Run the tests to see why."
+    elif built:
+        message = "Every check of the feature passes, but something else the service relies on broke."
+    else:
+        message = f"{passing} of {len(checks)} checks pass. Compare what you built with each rule in the ticket."
+    return {"accepted": accepted, "feature": f["n"], "item": item["id"], "checks": passing, "of": len(checks),
+            "message": message}
+
+
+def plan(fix: dict[str, Any], flow: dict[str, Any], where: tuple[str, str] | None,
+         text: str) -> tuple[dict[str, Any], Any]:
+    """The candidate's plan for the feature: what they'll change, where, and how they'll test it. They can
+    revise it; every version is kept. Returns (result, commit), like the assistant's operations."""
+    if not is_building(flow) or not fix.get("feature"):
+        raise FixError(409, "There's no feature to plan.")
+    lines = [" ".join(line.split()) for line in (text or "").splitlines()]
+    text = "\n".join(line for line in lines if line)
+    if len(text) < MIN_PLAN_CHARS:
+        raise FixError(422, "Write a few lines: what you'll change, where, and how you'll test it.")
+    text = text[:MAX_PLAN_CHARS]
+    result: dict[str, Any] = {}
+
+    def commit(fresh_fix: dict[str, Any], fresh_flow: dict[str, Any]) -> None:
+        f = fresh_fix.get("feature")
+        if not is_building(fresh_flow) or not f:
+            raise FixError(409, "There's no feature to plan.")
+        f.setdefault("plans", []).append({"text": text, "at": _now().isoformat()})
+        if where:
+            from app.workspace import events
+            try:
+                events.record_server(*where, {"type": "plan", "feature": f["n"], "text": text})
+            except Exception:                        # the replay must never break the candidate's request
+                pass
+        result.update(plan=text, plans=len(f["plans"]))
+    return result, commit
 
 
 def done(fix: dict[str, Any], flow: dict[str, Any]) -> None:
@@ -250,7 +429,12 @@ async def _record_run(where: tuple[str, str], op: str, result: dict[str, Any], f
         summary = {k: result.get(k) for k in ("passed", "failed", "total", "timed_out")}
         summary["failing"] = [t["name"] for t in result.get("tests") or [] if not t["passed"] and not t["skipped"]][:20]
     else:
-        summary = {k: result.get(k) for k in ("ticket", "fixed", "message")}
+        summary = {k: result.get(k) for k in ("ticket", "fixed", "feature", "accepted", "checks", "of", "message")
+                   if result.get(k) is not None}
+        last = (fix.get("runs") or [{}])[-1]
+        if result.get("feature") is not None and last.get("feature") == result["feature"]:
+            # Staff see what the candidate isn't told: whether it started, and how much else broke.
+            summary.update({k: last[k] for k in ("started", "regressions") if k in last})
     try:
         events.record_server(*where, {"type": op, **summary, **snapshot})
     except Exception:                                # the replay must never break the candidate's request
@@ -278,8 +462,10 @@ async def _assistant(fix: dict[str, Any], flow: dict[str, Any], op: str, where: 
 
 
 async def _settle(host: Any, fix: dict[str, Any], flow: dict[str, Any], ctx: dict[str, Any], save: bool = False) -> bool:
-    """Apply the clock; when the stage is over, keep the candidate's changes and delete the box."""
+    """Apply the clock (Build starting after Fix gets its feature); when the last coding stage is over,
+    keep the candidate's changes and delete the box."""
     moved = bool(stages.tick(flow, _now()))
+    moved = sync_work(fix, flow) or moved
     ended = not is_active(flow)
     if ended and not fix.get("closed"):
         await finish(fix)
@@ -321,6 +507,9 @@ async def perform(host: Any, op: str, **args: Any) -> dict[str, Any]:
     elif op == "done":
         _require_active(flow)
         result = {"ok": True}
+    elif op == "plan":
+        _require_active(flow)
+        result, commit = plan(fix, flow, getattr(host, "events", None), args.get("text") or "")
     elif op in ASSISTANT_OPS:
         result, commit = await _assistant(fix, flow, op, getattr(host, "events", None), args)
     else:
@@ -335,18 +524,19 @@ async def perform(host: Any, op: str, **args: Any) -> dict[str, Any]:
             fresh_fix["workspace"]["box"] = fix["workspace"]["box"]
         fresh_fix["runs"].extend(new_runs)
         now = _now()
-        if op == "submit" and result.get("fixed"):
-            stage = fix_stage(fresh_flow)
-            if any(it["id"] == result["item"] and it["status"] == "active" for it in stage["items"]):
+        if op == "submit" and (result.get("fixed") or result.get("accepted")):
+            stage = stages.current(fresh_flow) or {}
+            if any(it["id"] == result["item"] and it["status"] == "active" for it in stage.get("items") or []):
                 stages.item_done(fresh_flow, now, result["item"])
         if op == "done" and is_active(fresh_flow):
             stages.candidate_done(fresh_flow, now)
         refused = None
-        if commit:                  # the assistant's rules are checked again, on the state and clock as they are now
+        if commit:                  # the rules are checked again, on the state and clock as they are now
             stages.tick(fresh_flow, now)
+            sync_work(fresh_fix, fresh_flow)
             try:
                 commit(fresh_fix, fresh_flow)
-            except assistant.AssistantError as exc:
+            except (assistant.AssistantError, FixError) as exc:
                 refused = FixError(exc.status, exc.message)
         ended = await _settle(host, fresh_fix, fresh_flow, fresh_ctx, save=True)
         if refused:

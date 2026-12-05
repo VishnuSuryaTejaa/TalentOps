@@ -376,14 +376,19 @@ async def schedule_interview(
         raise ValueError(f"Unknown assistant mode: {ai_policy}. Choose pair, explain or off.")
     ai_policy = ai_policy if stages.has_assistant(template) else None
     task_id = None
-    if stages.work_items(template):
+    if stages.uses_task(template):
         from app.workspace import tasks as task_bank
         from app.workspace.runner import runner_kind
-        if runner_kind() == "none":
+        if stages.work_items(template) and runner_kind() == "none":
             raise ValueError("Coding formats need Vercel Sandbox, which isn't set up on this server yet.")
         task_id = stages.TEMPLATES[template].get("task") or "py-fastapi-orders"
-        if len(task_bank.validated_bugs(task_id)) < stages.work_items(template):
+        # Every bug ticket (Fix) and feature (Build) must be proven by scripts/validate_task.py, and the
+        # Read stage needs enough questions about the code.
+        if (len(task_bank.validated_bugs(task_id)) < stages.items_of(template, "fix")
+                or len(task_bank.validated_features(task_id)) < stages.items_of(template, "build")):
             raise ValueError("The coding task for this format hasn't been validated. Run scripts/validate_task.py.")
+        if len(task_bank.read_questions(task_id)) < stages.items_of(template, "read"):
+            raise ValueError("The coding task for this format doesn't have enough questions for the Read stage.")
 
     # Interview kit: an interview for a job uses the job's approved kit, frozen into the room so
     # later edits can't change it. Interviews that aren't tied to a job use the general kit.
@@ -620,19 +625,23 @@ async def set_accommodations(room_id: str, accommodations: dict[str, Any] | None
 
 def _ai_rules(meta: dict[str, Any]) -> dict[str, Any] | None:
     """The AI assistant's rules in the coding exercise, for the lobby: the mode, the messages and the
-    hypothesis gate, as the exercise will apply them (app/workspace/assistant.py). None without one."""
+    hypothesis gate, as the exercise will apply them (app/workspace/assistant.py), with the Build stage's
+    own rules under "build" when it follows Fix. None without a coding stage."""
     from app.rooms import stages
     flow = stages.build(stages.resolve(meta.get("template")), int(meta.get("duration_minutes") or DEFAULT_DURATION_MINUTES),
                         meta.get("ai_policy"))
-    fix = next((s for s in flow["stages"] if s["type"] == "fix"), None)
-    if fix is None:
+    work = [s for s in flow["stages"] if s["type"] in ("fix", "build")]
+    if not work:
         return None
     try:
         from app.workspace import assistant
-        return assistant.resolve_policy(meta.get("task_id") or "", fix.get("ai_policy"))
+        rules = {s["type"]: assistant.resolve_policy(meta.get("task_id") or "", s.get("ai_policy"), s["type"])
+                 for s in work}
     except Exception as exc:                     # a task no longer in the bank: say nothing rather than guess
         logger.warning("The assistant's rules for %s couldn't be read: %s", meta.get("task_id"), exc)
         return None
+    first = rules[work[0]["type"]]
+    return {**first, **({"build": rules["build"]} if "build" in rules and first.get("stage") != "build" else {})}
 
 
 async def public_room_info(room_id: str) -> dict[str, Any]:

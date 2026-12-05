@@ -1,11 +1,12 @@
 {
   "task": "py-fastapi-orders",
   "version": 1,
-  "fingerprint": "87795d1af6d6fa536df348d8912220c8d4a172a2e81e60092aff249be7665650",
+  "fingerprint": "f3f59ee6f072c58cdf3afb8810a85c12e6bacd2defb8aac78d3457e522223041",
   "clean_ok": true,
   "tests": {
     "visible": 4,
-    "hidden": 10
+    "hidden": 10,
+    "acceptance": 5
   },
   "bugs": [
     {
@@ -53,6 +54,72 @@
     "refund-summary-cache"
   ],
   "combined_ok": true,
+  "features": [
+    {
+      "id": "order-cancellation",
+      "acceptance_tests": [
+        "test_cancel_is_safe_to_retry",
+        "test_cancel_refunds_the_whole_order",
+        "test_cancelled_orders_cannot_be_refunded",
+        "test_cancelling_an_unknown_order_is_not_found",
+        "test_refunded_orders_cannot_be_cancelled"
+      ],
+      "ok": true,
+      "issues": [],
+      "failing_without": [
+        "test_cancel_is_safe_to_retry",
+        "test_cancel_refunds_the_whole_order",
+        "test_cancelled_orders_cannot_be_refunded",
+        "test_refunded_orders_cannot_be_cancelled"
+      ],
+      "passing_without": [
+        "test_cancelling_an_unknown_order_is_not_found"
+      ],
+      "mutants": [
+        {
+          "id": "stale-summary",
+          "ok": true,
+          "issues": [],
+          "breaks": [
+            "test_cancel_refunds_the_whole_order"
+          ]
+        },
+        {
+          "id": "nothing-refunded",
+          "ok": true,
+          "issues": [],
+          "breaks": [
+            "test_cancel_refunds_the_whole_order",
+            "test_cancelled_orders_cannot_be_refunded"
+          ]
+        },
+        {
+          "id": "refunded-orders-cancel",
+          "ok": true,
+          "issues": [],
+          "breaks": [
+            "test_refunded_orders_cannot_be_cancelled"
+          ]
+        },
+        {
+          "id": "retry-refused",
+          "ok": true,
+          "issues": [],
+          "breaks": [
+            "test_cancel_is_safe_to_retry"
+          ]
+        },
+        {
+          "id": "unknown-order",
+          "ok": true,
+          "issues": [],
+          "breaks": [
+            "test_cancelling_an_unknown_order_is_not_found"
+          ]
+        }
+      ]
+    }
+  ],
   "problems": [],
   "ok": true
 }

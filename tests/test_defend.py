@@ -268,6 +268,12 @@ def test_operators_in_spoken_questions_are_said_as_words():
     # An identifier's underscores are said as spaces ("priceorder" before), markdown emphasis still goes.
     assert _spoken_clean("What did you check in price_order and _round_money_ first?", 40) == \
         "What did you check in price order and round money first?"
+    # Seen live: an operator named on its own before a full stop was dropped ("instead of .").
+    assert _spoken_clean("You changed it to use >= instead of >. Why?", 40) == \
+        "You changed it to use greater than or equal to instead of greater than. Why?"
+    # File paths stay as written: "test cancel.py" isn't a file they made.
+    assert _spoken_clean("You added `tests/test_cancel.py` and edited __init__.py and price_order. Why?", 40) == \
+        "You added tests/test_cancel.py and edited __init__.py and price order. Why?"
 
 
 def test_a_follow_up_lead_in_ends_with_one_full_stop(monkeypatch):

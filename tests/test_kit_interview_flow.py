@@ -258,9 +258,11 @@ def test_when_talk_runs_out_of_time_close_still_happens_unless_the_interview_is_
     assert [s["end_reason"] for s in flow["stages"]] == ["time_up", "no_time"]
 
 
-def test_ending_early_closes_the_stages_and_a_coding_format_falls_back_to_qa(scripted):
+def test_ending_early_closes_the_stages_and_a_coding_format_falls_back_to_qa(scripted, monkeypatch):
+    from app.rooms import stages
+    monkeypatch.setattr(stages, "CAPABILITIES", frozenset({"workspace", "probe_planner"}))   # as if Read and Build weren't here
     row = _setup(duration=30)
-    row["metadata"]["template"] = "standard_60"                 # needs the Read and Build stages, not built yet
+    row["metadata"]["template"] = "standard_60"
     scripted([])
     first = _run(engine.start(ROOM, consented=True))
     assert [s["type"] for s in first["stages"]] == ["talk", "close"]

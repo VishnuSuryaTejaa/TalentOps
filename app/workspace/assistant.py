@@ -9,14 +9,19 @@ rules (app/tasks/<task>/assistant_policy.json; a task without that file has no a
   pair     may also suggest small changes to the open file, which the candidate reviews, then applies
            or dismisses
 
-What it sees: the ticket that's open, the file list, the open file (with the selection in it) and the
-candidate's last test run. What it never sees: the hidden tests, which bugs were injected and their
-root causes. None of these are in the candidate's workspace, so none can reach the model.
+What it sees: the ticket that's open (in Build, the feature ticket and the candidate's plan), the file
+list, the open file (with the selection in it) and the candidate's last test run. What it never sees:
+the hidden tests, the acceptance tests, which bugs were injected and their root causes, the feature's
+reference solution. None of these are in the candidate's workspace, so none can reach the model.
+
+Each coding stage has its own rules in the task's file ("fix", "build"). When Build follows Fix in the
+same workspace, the assistant switches to Build's rules and gets Build's own number of messages.
 
 The rules are enforced here, in code, not only asked of the model. Every reply is checked before the
 candidate sees it, which is why replies aren't streamed:
-  - Hypothesis gate: until the candidate has written a hypothesis for the open ticket, the assistant
-    answers "where's the bug?" with a guiding question, and nothing it writes may contain new code.
+  - Hypothesis gate (Fix): until the candidate has written a hypothesis for the open ticket, the
+    assistant answers "where's the bug?" with a guiding question, and nothing it writes may contain
+    new code. Plan gate (Build): the same, until they have written their plan for the feature.
   - Explain: suggested changes are dropped, and code that isn't a quote of the candidate's own file is
     removed from the reply.
   - Pair: a suggested change is offered only for the open file, only when the lines it replaces appear
@@ -64,6 +69,7 @@ DECISIONS = ("applied", "dismissed", "stale")
 NO_CODE = {
     "explain": "[Code removed: in this exercise the assistant explains, but doesn't write code.]",
     "locked": "[Code removed: write your hypothesis for this ticket first; then the assistant can suggest changes.]",
+    "plan": "[Code removed: write your plan for the feature first; then the assistant can suggest changes.]",
 }
 MISMATCH = ("doesn't match the file", "matches more than one place")
 _FENCE = re.compile(r"```[^\n`]*\n(.*?)```", re.S)
@@ -110,6 +116,11 @@ class HypothesisIn(BaseModel):
     text: str = Field(..., min_length=1, max_length=2_000)
 
 
+class PlanIn(BaseModel):
+    """The candidate's plan for the Build stage's feature (app/workspace/controller.py plan())."""
+    text: str = Field(..., min_length=1, max_length=2_000)
+
+
 class DecisionIn(BaseModel):
     ref: str = Field(..., max_length=12)
     index: int = Field(..., ge=0, le=MAX_PATCHES)
@@ -124,20 +135,38 @@ def _now() -> dt.datetime:
 
 # ── the rules ────────────────────────────────────────────────────────────────
 
-def resolve_policy(task_id: str, stage_mode: str | None) -> dict[str, Any]:
-    """The stricter of the stage's mode and the task's own rules for the Fix stage."""
-    rules = (tasks.assistant_policy(task_id) or {}).get("fix") or {}
+def resolve_policy(task_id: str, stage_mode: str | None, stage_type: str = "fix") -> dict[str, Any]:
+    """The stricter of the stage's mode and the task's own rules for that stage (Fix or Build)."""
+    rules = (tasks.assistant_policy(task_id) or {}).get(stage_type) or {}
     mode = min(stage_mode or "off", rules.get("mode") or "off", key=lambda m: RANK.get(m, 0))
     mode = "pair" if mode == "agent" else mode if mode in MODES else "off"      # the agent mode isn't built
-    return {"mode": mode, "max_messages": int(rules.get("max_messages") or DEFAULT_MAX_MESSAGES),
-            "hypothesis_gate": bool(rules.get("hypothesis_gate", True))}
+    out = {"mode": mode, "max_messages": int(rules.get("max_messages") or DEFAULT_MAX_MESSAGES),
+           "hypothesis_gate": stage_type == "fix" and bool(rules.get("hypothesis_gate", True))}
+    if stage_type == "build":
+        out.update(stage="build", plan_gate=bool(rules.get("plan_gate", True)))
+    return out
 
 
 def initial(task_id: str, stage: dict[str, Any]) -> dict[str, Any]:
-    """The assistant's record in a new Fix stage. The rules are frozen here, so editing a task's rules
+    """The assistant's record in a new workspace. The rules are frozen here, so editing a task's rules
     can't change an interview that's under way."""
-    return {"policy": resolve_policy(task_id, stage.get("ai_policy")), "used": 0, "seq": 0, "last_t": 0,
-            "offered": 0, "applied": 0, "dismissed": 0, "stale": 0, "withheld": 0, "applied_at": [], "hypotheses": {}}
+    return {"policy": resolve_policy(task_id, stage.get("ai_policy"), stage.get("type") or "fix"), "used": 0,
+            "seq": 0, "last_t": 0, "offered": 0, "applied": 0, "dismissed": 0, "stale": 0, "withheld": 0,
+            "applied_at": [], "hypotheses": {}}
+
+
+def enter_stage(st: dict[str, Any], task_id: str, stage: dict[str, Any]) -> None:
+    """A later coding stage in the same workspace (Build after Fix): its own rules, and its own messages
+    on top of those already used (`offset`). The earlier stage's rules are kept for the record."""
+    if (st.get("policy") or {}).get("stage") == stage["type"]:
+        return
+    st.setdefault("earlier", []).append({**st["policy"], "used": int(st.get("used") or 0)})
+    st["policy"] = {**resolve_policy(task_id, stage.get("ai_policy"), stage["type"]), "offset": int(st.get("used") or 0)}
+
+
+def _used(st: dict[str, Any]) -> int:
+    """Messages used under the current rules (in Build after Fix, only Build's)."""
+    return max(0, int(st.get("used") or 0) - int(st["policy"].get("offset") or 0))
 
 
 def _state(fix: dict[str, Any], flow: dict[str, Any]) -> dict[str, Any]:
@@ -152,8 +181,19 @@ def record(fix: dict[str, Any], flow: dict[str, Any]) -> dict[str, Any]:
     return fix["assistant"]
 
 
-def _active_ticket(fix: dict[str, Any], flow: dict[str, Any]) -> int | None:
+def _building(fix: dict[str, Any], flow: dict[str, Any]) -> bool:
     from app.workspace import controller
+    return bool(fix.get("feature")) and controller.is_building(flow)
+
+
+def _active_ticket(fix: dict[str, Any], flow: dict[str, Any]) -> int | None:
+    """The number of the open ticket: a bug ticket in Fix, the feature (numbered after them) in Build."""
+    from app.rooms import stages
+    from app.workspace import controller
+    if _building(fix, flow):
+        stage = stages.current(flow) or {}
+        open_ = any(it["id"] == fix["feature"]["item"] and it["status"] == "active" for it in stage.get("items") or [])
+        return fix["feature"]["n"] if open_ else None
     stage = controller.fix_stage(flow) or {}
     item = next((it for it in stage.get("items") or [] if it["status"] == "active"), None)
     return next((n for n, t in enumerate(fix["tickets"], start=1) if item and t["item"] == item["id"]), None)
@@ -164,21 +204,39 @@ def _hypothesis(st: dict[str, Any], ticket: int | None) -> str | None:
     return entries[-1]["text"] if entries else None
 
 
-def _unlocked(policy: dict[str, Any], hypothesis: str | None) -> bool:
+def _plan(fix: dict[str, Any]) -> str | None:
+    plans = (fix.get("feature") or {}).get("plans") or []
+    return plans[-1]["text"] if plans else None
+
+
+def _gate_text(fix: dict[str, Any], flow: dict[str, Any], st: dict[str, Any], ticket: int | None) -> str | None:
+    """What unlocks suggested changes: the hypothesis for the open ticket, or in Build the plan."""
+    return _plan(fix) if _building(fix, flow) else _hypothesis(st, ticket)
+
+
+def _gated(policy: dict[str, Any]) -> bool:
+    return bool(policy.get("hypothesis_gate") or policy.get("plan_gate"))
+
+
+def _unlocked(policy: dict[str, Any], gate_text: str | None) -> bool:
     """Whether the assistant may suggest changes now."""
-    return policy["mode"] == "pair" and (not policy["hypothesis_gate"] or bool(hypothesis))
+    return policy["mode"] == "pair" and (not _gated(policy) or bool(gate_text))
 
 
 def summary(fix: dict[str, Any], flow: dict[str, Any]) -> dict[str, Any]:
-    """What the candidate's workspace shows: the mode, the messages left, and the hypothesis gate."""
+    """What the candidate's workspace shows: the mode, the messages left, and the gate (the hypothesis for
+    the open ticket, or in Build the plan)."""
     st = _state(fix, flow)
     policy = st["policy"]
     ticket = _active_ticket(fix, flow)
-    hypothesis = _hypothesis(st, ticket)
+    building = _building(fix, flow)
+    text = _gate_text(fix, flow, st, ticket)
     return {"mode": policy["mode"], "max_messages": policy["max_messages"],
-            "left": max(0, policy["max_messages"] - int(st.get("used") or 0)),
-            "hypothesis_gate": policy["hypothesis_gate"], "ticket": ticket, "hypothesis": hypothesis,
-            "changes_unlocked": _unlocked(policy, hypothesis)}
+            "left": max(0, policy["max_messages"] - _used(st)), "kind": "feature" if building else "ticket",
+            "hypothesis_gate": bool(policy.get("hypothesis_gate")) and not building,
+            "plan_gate": bool(policy.get("plan_gate")) and building, "ticket": ticket,
+            "hypothesis": None if building else text, "plan": text if building else None,
+            "changes_unlocked": _unlocked(policy, text)}
 
 
 def staff_summary(fix: dict[str, Any]) -> dict[str, Any] | None:
@@ -188,8 +246,15 @@ def staff_summary(fix: dict[str, Any]) -> dict[str, Any] | None:
         return None
     runs = [r["at"] for r in fix.get("runs") or [] if r.get("kind") == "tests"]
     applied_at = st.get("applied_at") or []
-    return {"mode": st["policy"]["mode"], "max_messages": st["policy"]["max_messages"],
-            "hypothesis_gate": st["policy"]["hypothesis_gate"],
+    earlier = [{"stage": e.get("stage") or "fix", "mode": e["mode"], "max_messages": e["max_messages"]}
+               for e in st.get("earlier") or []]
+    return {"mode": st["policy"]["mode"],
+            "max_messages": int(st["policy"].get("offset") or 0) + st["policy"]["max_messages"],
+            "hypothesis_gate": bool(st["policy"].get("hypothesis_gate") or any(
+                e.get("hypothesis_gate") for e in st.get("earlier") or [])),
+            "plan_gate": bool(st["policy"].get("plan_gate")),
+            "stages": [*earlier, {"stage": st["policy"].get("stage") or "fix", "mode": st["policy"]["mode"],
+                                  "max_messages": st["policy"]["max_messages"]}],
             **{k: int(st.get(k) or 0) for k in ("used", "offered", "applied", "dismissed", "stale", "withheld")},
             "tested_after_applying": sum(1 for a in applied_at if any(at > a for at in runs)),
             "hypotheses": {n: [{"text": h["text"], "at": h["at"]} for h in entries]
@@ -212,7 +277,7 @@ def exchanges(where: tuple[str, str], since: dt.datetime | None = None) -> list[
     return sorted(docs, key=lambda d: d.get("n") or 0)
 
 
-PUBLIC = ("label", "n", "at", "ticket", "mode", "message", "reply", "withheld", "code_removed")
+PUBLIC = ("label", "n", "at", "ticket", "stage", "mode", "message", "reply", "withheld", "code_removed")
 
 
 def public(exchange: dict[str, Any]) -> dict[str, Any]:
@@ -356,15 +421,17 @@ def check_patches(raw: list[dict[str, Any]], open_path: str | None,
 
 
 def enforce(mode: str, unlocked: bool, open_path: str | None, open_text: str | None, quotable: list[str],
-            parsed: dict[str, Any]) -> dict[str, Any]:
-    """Turn the model's answer into what the candidate may see under the rules."""
+            parsed: dict[str, Any], gate: str = "hypothesis") -> dict[str, Any]:
+    """Turn the model's answer into what the candidate may see under the rules. `gate`: what unlocks
+    changes in this stage ("hypothesis" in Fix, "plan" in Build)."""
     reply = str(parsed.get("reply") or "").strip()[:MAX_REPLY_CHARS]
     patches_in = parsed.get("patches")
     suggested = [p for p in patches_in if isinstance(p, dict)] if isinstance(patches_in, list) else []
     removed = 0
-    if not unlocked:                                  # Explain, or Pair before the hypothesis
-        reply, removed = strip_new_code(reply, quotable, NO_CODE["explain" if mode == "explain" else "locked"])
-        why = "explain mode" if mode == "explain" else "no hypothesis yet"
+    if not unlocked:                                  # Explain, or Pair before the hypothesis (or plan)
+        note = NO_CODE["explain" if mode == "explain" else "plan" if gate == "plan" else "locked"]
+        reply, removed = strip_new_code(reply, quotable, note)
+        why = "explain mode" if mode == "explain" else f"no {gate} yet"
         patches, dropped = [], [{"path": p.get("path"), "reason": why} for p in suggested]
     else:
         patches, dropped = check_patches(suggested, open_path, open_text)
@@ -376,13 +443,12 @@ def enforce(mode: str, unlocked: bool, open_path: str | None, open_text: str | N
 
 # ── the conversation with the model ──────────────────────────────────────────
 
-SYSTEM = """You are the AI assistant built into the coding exercise of a job interview. The candidate is \
-fixing bugs in a small codebase, one customer ticket at a time. They are assessed on how they debug and on \
-how well they direct and check an AI assistant, so help the way a careful senior colleague would: precise, \
-brief, and honest about what you're unsure of.
+SYSTEM = """You are the AI assistant built into the coding exercise of a job interview. {work} They are \
+assessed on {assessed} and on how well they direct and check an AI assistant, so help the way a careful senior \
+colleague would: precise, brief, and honest about what you're unsure of.
 
 You only know what the candidate can see: the ticket, the file list, the open file (with their selection) and \
-their last test run. You don't know where the bugs are, so never claim or hint that you do.
+their last test run. {unknown}
 
 Rules:
 1. Answer in at most 120 words besides code, about their code and their question.
@@ -397,6 +463,16 @@ markdown", \
 for those lines", "why": "one sentence"}}], "withheld": false}}. Set withheld to true when rule 3 made you \
 hold back an answer."""
 
+WORK = {
+    "fix": {"work": "The candidate is fixing bugs in a small codebase, one customer ticket at a time.",
+            "assessed": "how they debug",
+            "unknown": "You don't know where the bugs are, so never claim or hint that you do."},
+    "build": {"work": "The candidate is building a small feature from a ticket, in a small codebase.",
+              "assessed": "how they plan, build and test it",
+              "unknown": "You haven't seen the checks their feature will be graded with, so never claim to know "
+                         "them, and don't write the whole feature for them: help with the step they're on."},
+}
+
 MODE_RULES = {
     "explain": "You're in Explain mode: explain code, errors, test output and concepts, and suggest how to "
                "investigate. Never write new or corrected code, and never say exactly what to change; you may "
@@ -408,6 +484,9 @@ MODE_RULES = {
     "locked": "You're in Pair mode, but you can't suggest changes yet, because the candidate hasn't written a "
               "hypothesis for this ticket: the patches list must be empty, and write no corrected code. You "
               "may explain code, errors, test output and concepts.",
+    "locked_plan": "You're in Pair mode, but you can't suggest changes yet, because the candidate hasn't written "
+                   "their plan for the feature: the patches list must be empty, and write no new code. You may "
+                   "explain code, errors, test output and concepts, and discuss their approach.",
 }
 
 GATE_OPEN = ("The candidate's hypothesis for this ticket: «{hypothesis}». Engage with it: help them check it "
@@ -417,6 +496,12 @@ GATE_CLOSED = ("The candidate hasn't written a hypothesis for this ticket yet. I
                "guiding question that helps them form a hypothesis (for example about what the failing test "
                "shows, or which function computes the value), and set withheld to true. Questions about what "
                "code does, how to run or read the tests, or how a library works are fine to answer.")
+PLAN_OPEN = ("The candidate's plan for this feature: «{plan}». Help them carry it out, one step at a time, and say "
+             "plainly if part of it won't work.")
+PLAN_CLOSED = ("The candidate hasn't written their plan for this feature yet. If they ask you to build the feature, "
+               "or for its code, don't: reply with one short question that helps them plan (for example which file "
+               "the logic belongs in, or how they'll test it), and set withheld to true. Questions about what the "
+               "existing code does, how to run or read the tests, or how a library works are fine to answer.")
 NO_GATE = "Help them reason about the problem rather than handing over a full solution they didn't ask for."
 DECIDED = {"offered": "hasn't decided on it yet", "applied": "applied it", "dismissed": "dismissed it",
            "stale": "couldn't apply it because the file had changed"}
@@ -424,9 +509,10 @@ DECIDED = {"offered": "hasn't decided on it yet", "applied": "applied it", "dism
 
 def _context(task: dict[str, Any], ticket: dict[str, str] | None, n: int | None, tree: list[str],
              open_path: str | None, open_text: str | None, selection: dict[str, Any] | None,
-             tests: dict[str, Any] | None) -> str:
+             tests: dict[str, Any] | None, feature: bool = False) -> str:
+    label = "FEATURE TICKET" if feature else f"TICKET {n}"
     parts = [f"TASK: {task.get('title')}" + (f". {task['summary']}" if task.get("summary") else ""),
-             f"TICKET {n}: {ticket['title']}\n{ticket['body']}" if ticket else "No ticket is open.",
+             f"{label}: {ticket['title']}\n{ticket['body']}" if ticket else "No ticket is open.",
              "FILES: " + ", ".join(tree[:MAX_TREE])]
     if tests:
         line = f"LAST TEST RUN: {tests['passed']} of {tests['total']} passed" + (" (timed out)" if tests["timed_out"] else "")
@@ -513,8 +599,9 @@ def _check_open(fix: dict[str, Any], flow: dict[str, Any], where: tuple[str, str
 
 
 def _check_budget(st: dict[str, Any]) -> None:
-    if int(st.get("used") or 0) >= st["policy"]["max_messages"]:
-        raise AssistantError(429, f"You've used all {st['policy']['max_messages']} messages to the assistant.")
+    if _used(st) >= st["policy"]["max_messages"]:
+        part = " in this part" if st["policy"].get("offset") is not None else ""
+        raise AssistantError(429, f"You've used all {st['policy']['max_messages']} messages to the assistant{part}.")
     if time.time() - float(st.get("last_t") or 0) < MIN_INTERVAL_S:
         raise AssistantError(429, "One message at a time: give the assistant a moment.")
 
@@ -532,37 +619,49 @@ async def ask(fix: dict[str, Any], flow: dict[str, Any], where: tuple[str, str] 
     seen = float(st.get("last_t") or 0)
     policy = st["policy"]
     n = _active_ticket(fix, flow)
-    ticket = tasks.ticket(fix["task_id"], fix["tickets"][n - 1]["bug"]) if n else None
+    building = _building(fix, flow)
+    if building:
+        ticket = tasks.feature_ticket(fix["task_id"], fix["feature"]["id"]) if n else None
+    else:
+        ticket = tasks.ticket(fix["task_id"], fix["tickets"][n - 1]["bug"]) if n else None
     tree = [f["path"] for f in await service.list_files(fix["workspace"], runner)]
     if open_path not in tree or not isinstance(open_content, str):      # only a file of their workspace
         open_path, open_content = None, None
     selection = _selection(selection) if open_path else None
     tests = _tests(tests)
-    hypothesis = _hypothesis(st, n)
-    unlocked = _unlocked(policy, hypothesis)
-    mode_rule = MODE_RULES["explain" if policy["mode"] == "explain" else "pair" if unlocked else "locked"]
-    gate_rule = (NO_GATE if not policy["hypothesis_gate"] else
-                 GATE_OPEN.format(hypothesis=hypothesis) if hypothesis else GATE_CLOSED)
+    gate_text = _gate_text(fix, flow, st, n)
+    unlocked = _unlocked(policy, gate_text)
+    mode_rule = MODE_RULES["explain" if policy["mode"] == "explain" else "pair" if unlocked else
+                           "locked_plan" if building else "locked"]
+    if not _gated(policy):
+        gate_rule = NO_GATE
+    elif building:
+        gate_rule = PLAN_OPEN.format(plan=gate_text.replace("\n", " / ")) if gate_text else PLAN_CLOSED
+    else:
+        gate_rule = GATE_OPEN.format(hypothesis=gate_text) if gate_text else GATE_CLOSED
     manifest = tasks.manifest(fix["task_id"])
-    messages = [{"role": "system", "content": SYSTEM.format(mode_rule=mode_rule, gate_rule=gate_rule)},
+    system = SYSTEM.format(mode_rule=mode_rule, gate_rule=gate_rule, **WORK["build" if building else "fix"])
+    messages = [{"role": "system", "content": system},
                 *_history(exchanges(where)),
-                {"role": "user", "content": _context(manifest, ticket, n, tree, open_path, open_content, selection, tests)
+                {"role": "user", "content": _context(manifest, ticket, n, tree, open_path, open_content, selection,
+                                                     tests, feature=building)
                                             + f"\n\nTHE CANDIDATE ASKS:\n{message}"}]
     started = time.time()
     try:
         raw, model = await _complete(messages)
         out = enforce(policy["mode"], unlocked, open_path, open_content,
-                      [t for t in (open_content, (selection or {}).get("text")) if isinstance(t, str)], _parse(raw))
+                      [t for t in (open_content, (selection or {}).get("text")) if isinstance(t, str)], _parse(raw),
+                      gate="plan" if building else "hypothesis")
     except Exception as exc:
         logger.warning("The assistant failed: %s", exc)
         raise AssistantError(502, "The assistant didn't answer. Try again: that didn't use up a message.")
     if not out["reply"] and not out["patches"]:
         raise AssistantError(502, "The assistant didn't answer. Try again: that didn't use up a message.")
-    exchange = {"at": _now().isoformat(), "ticket": n, "mode": policy["mode"], "unlocked": unlocked,
-                "message": message,
+    exchange = {"at": _now().isoformat(), "ticket": n, "stage": "build" if building else "fix",
+                "mode": policy["mode"], "unlocked": unlocked, "message": message,
                 "context": {"open": open_path, "open_hash": service.content_hash(open_content) if open_path else None,
                             "selection": [selection["start_line"], selection["end_line"]] if selection else None,
-                            "files": len(tree), "hypothesis": hypothesis,
+                            "files": len(tree), ("plan" if building else "hypothesis"): gate_text,
                             "tests": {k: tests[k] for k in ("passed", "total")} if tests else None},
                 **out, "model": model, "latency_ms": int((time.time() - started) * 1000)}
     result: dict[str, Any] = {}
@@ -590,6 +689,8 @@ def hypothesis(fix: dict[str, Any], flow: dict[str, Any], where: tuple[str, str]
                text: str) -> tuple[dict[str, Any], Commit]:
     """The candidate's hypothesis for the open ticket. They can revise it; every version is kept."""
     _check_open(fix, flow, where)
+    if _building(fix, flow):
+        raise AssistantError(409, "In this part, write your plan for the feature instead.")
     text = " ".join((text or "").split())
     if len(text) < MIN_HYPOTHESIS_CHARS:
         raise AssistantError(422, "Say what you think is wrong and where, in a sentence.")
@@ -601,7 +702,7 @@ def hypothesis(fix: dict[str, Any], flow: dict[str, Any], where: tuple[str, str]
     def commit(fresh_fix: dict[str, Any], fresh_flow: dict[str, Any]) -> None:
         fresh = _check_open(fresh_fix, fresh_flow, where)
         n = _active_ticket(fresh_fix, fresh_flow)
-        if n is None:
+        if n is None or _building(fresh_fix, fresh_flow):
             raise AssistantError(409, "There's no open ticket.")
         fresh.setdefault("hypotheses", {}).setdefault(str(n), []).append({"text": text, "at": _now().isoformat()})
         _event(where, {"type": "hypothesis", "ticket": n, "text": text})

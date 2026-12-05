@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Mic, MicOff, PhoneOff, CheckCircle, XCircle, Loader2, Clock, RotateCcw, Keyboard, Send, Volume2, ArrowRight } from 'lucide-react';
 import { BrandMark } from './visuals';
 import WorkspaceView from './workspace/WorkspaceView';
+import ReadCodeView from './workspace/ReadCodeView';
 import { interviewClient } from './workspace/clients';
 import { FullscreenGate, IntegrityNotice } from './integrity';
 import { useIntegrity } from './useIntegrity';
@@ -88,8 +89,9 @@ export default function InterviewRoom({ roomId }) {
   const [typing, setTyping] = useState(false);
   const [typedAnswer, setTypedAnswer] = useState('');
   const [progress, setProgress] = useState({ q: 0, max: 0 });
-  const [stages, setStages] = useState({ current: null, list: [] });   // Talk → Fix → Close (app/rooms/stages.py)
-  const [workspace, setWorkspace] = useState(null);                    // the coding stage's workspace token
+  const [stages, setStages] = useState({ current: null, list: [] });   // Talk → Read → Fix → Build → Defend → Close (app/rooms/stages.py)
+  const [workspace, setWorkspace] = useState(null);                    // the coding stages' workspace token
+  const [readCode, setReadCode] = useState(null);                      // the Read stage's code: {task, files}
   const [codingOver, setCodingOver] = useState(false);                 // its stage ended (full screen no longer asked)
   const [remaining, setRemaining] = useState(null);
   const [connectionLost, setConnectionLost] = useState(false);
@@ -128,7 +130,8 @@ export default function InterviewRoom({ roomId }) {
   const typedArranged = Boolean(room?.accommodations?.typed_answers);
   const answerMode = modeChoice || (typedArranged ? 'typed' : 'voice');
   useEffect(() => { answerModeRef.current = answerMode; }, [answerMode]);
-  const coding = (room?.stages || []).some(s => s.type === 'fix');
+  const coding = (room?.stages || []).some(s => s.type === 'fix' || s.type === 'build');
+  const reading = (room?.stages || []).some(s => s.type === 'read');
   useEffect(() => { transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [transcript, liveCaption]);
 
   const SpeechRecognitionCtor = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
@@ -503,7 +506,9 @@ export default function InterviewRoom({ roomId }) {
     setStages({ current: data.stage || null, list: data.stages || [] });
     if (data.remaining_seconds != null) setRemaining(data.remaining_seconds);
     if (data.resumed) setNotice('Welcome back — picking up where we left off.');
-    const coding = data.stage?.type === 'fix' && data.workspace?.token;
+    const coding = (data.stage?.type === 'fix' || data.stage?.type === 'build') && data.workspace?.token;
+    const read = data.stage?.type === 'read' ? data.read || null : null;
+    setReadCode(prev => (read && prev?.task?.id === read.task?.id ? prev : read));
     stopListening();
     if (coding) {
       // The coding stage: no voice answers. The intro is spoken once, then the workspace takes over.
@@ -524,8 +529,15 @@ export default function InterviewRoom({ roomId }) {
   }, [finishInterview, playInterviewer, startListening, stopListening]);
   applyStateRef.current = applyState;
 
-  // After the coding stage ends (all tickets fixed, time up or "I'm done"): back to the interviewer.
+  // After the coding stages end (all done, time up or "I'm done"): back to the interviewer.
   const workspaceClient = useMemo(() => (workspace ? interviewClient(roomId, workspace) : null), [roomId, workspace]);
+  // Fix gives way to Build inside the workspace, without a new turn: keep the header's stages current.
+  const onWorkStage = useCallback((type) => setStages(st => {
+    const i = st.list.findIndex(s => s.type === type);
+    if (i < 0 || st.list[i].status === 'active') return st;
+    const list = st.list.map((s, k) => (k < i && s.status === 'active' ? { ...s, status: 'done' } : k === i ? { ...s, status: 'active' } : s));
+    return { current: list[i], list };
+  }), []);
   // The integrity monitor: leaving the page or the window and a second screen, for the whole interview.
   const recordIntegrity = useIntegrity(roomId, { live: stage === STAGE.LIVE });
   const continueAfterCoding = useCallback(async () => {
@@ -690,6 +702,55 @@ export default function InterviewRoom({ roomId }) {
   const answered = transcript.filter(t => t.speaker === 'candidate').length;
   const firstName = room?.candidate_name?.split(' ')[0] || 'there';
 
+  // The answer controls and the transcript: beside the voice ring in conversation, beside the code in Read.
+  const answerControls = typedMode || typing ? (
+      <form onSubmit={handleTypedSubmit} className="border border-white/15 bg-ink-2/80 backdrop-blur">
+        <label htmlFor="typed-answer" className="sr-only">Your answer</label>
+        <textarea id="typed-answer" ref={typedBoxRef} autoFocus={typing} rows={typedMode ? 5 : 3} value={typedAnswer}
+          onChange={e => setTypedAnswer(e.target.value)}
+          onPaste={e => notePaste(e.clipboardData?.getData('text/plain'), 'paste')}
+          onDrop={e => notePaste(e.dataTransfer?.getData('text/plain'), 'drop')}
+          onCopy={() => { ownClipRef.current = window.getSelection()?.toString() || ''; }}
+          onCut={() => { ownClipRef.current = window.getSelection()?.toString() || ''; }}
+          onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleTypedSubmit(e); }}
+          placeholder="Type your answer here" className="block w-full resize-y min-h-[84px] max-h-[40vh] bg-transparent px-4 py-3 text-[14.5px] leading-relaxed text-cream placeholder:text-cream/30 focus:outline-none" />
+        <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.08] p-2">
+          <button type="button" onClick={repeatQuestion} disabled={agentState === 'thinking' || agentState === 'processing'}
+            className="h-9 px-3 inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-[0.12em] text-cream/70 hover:text-cream disabled:opacity-30"><RotateCcw size={13} /> Repeat</button>
+          {(typing || voiceReady) && (
+            <button type="button" onClick={switchToVoice} disabled={!voiceReady}
+              className="h-9 px-3 inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-[0.12em] text-cream/70 hover:text-cream disabled:opacity-30"><Mic size={13} /> Voice</button>
+          )}
+          <span className="ml-auto hidden sm:inline font-mono text-[9.5px] uppercase tracking-[0.12em] text-cream/35">⌘ or Ctrl + Enter</span>
+          <button type="submit" disabled={!typedAnswer.trim() || agentState === 'thinking' || agentState === 'processing'}
+            className="h-9 px-4 bg-brand-500 hover:bg-brand-600 text-white font-mono text-[10.5px] uppercase tracking-[0.12em] disabled:opacity-35 inline-flex items-center gap-1.5"><Send size={13} /> Send answer</button>
+        </div>
+      </form>
+    ) : (
+      <div className="flex flex-wrap items-stretch justify-center border border-white/[0.1] bg-ink-2/70 backdrop-blur divide-x divide-white/[0.08]">
+        <DockButton onClick={toggleMute} active={muted} tone={muted ? 'rose' : undefined} icon={muted ? MicOff : Mic}>{muted ? 'Unmute' : 'Mute'}</DockButton>
+        <DockButton primary disabled={agentState !== 'listening' || muted} onClick={() => submitRef.current?.()} icon={CheckCircle}>I'm done answering</DockButton>
+        <DockButton disabled={agentState === 'thinking' || agentState === 'processing' || !awaitingRef.current} onClick={repeatQuestion} icon={RotateCcw}>Repeat</DockButton>
+        <DockButton onClick={() => { stopListening(); setAgentState(st => (st === 'listening' ? 'idle' : st)); setTyping(true); }} icon={Keyboard}>Type</DockButton>
+      </div>
+    );
+  const transcriptPanel = (
+    <>
+      <div className="flex items-center justify-between px-6 h-12 border-b border-white/[0.07] font-mono text-[10px] uppercase tracking-[0.14em] text-cream/45">
+        <span>Transcript</span><span>{String(answered).padStart(2, '0')} answered</span>
+      </div>
+      <ol className="flex-1 overflow-y-auto px-6 py-5 space-y-5" aria-live="polite">
+        {transcript.map((turn, i) => (
+          <li key={i} className="animate-fade-in">
+            <p className={`font-mono text-[9.5px] uppercase tracking-[0.14em] ${turn.speaker === 'candidate' ? 'text-brand-400' : 'text-signal-300'}`}>{String(i + 1).padStart(2, '0')} · {turn.speaker === 'candidate' ? `You${turn.mode === 'typed' ? ' · typed' : ''}` : 'Interviewer'}</p>
+            <p className={`mt-1.5 text-[13.5px] leading-relaxed ${turn.speaker === 'candidate' ? 'text-cream/70' : 'text-cream/90'}`}>{turn.text}</p>
+          </li>
+        ))}
+        <div ref={transcriptEndRef} />
+      </ol>
+    </>
+  );
+
   return (
     <div className="relative min-h-screen bg-ink text-cream flex flex-col overflow-hidden grain">
       <div className="absolute inset-0 bg-grid-ink pointer-events-none" />
@@ -715,13 +776,13 @@ export default function InterviewRoom({ roomId }) {
                 ))}
               </ol>
             )}
-            {stages.current?.type === 'fix' ? (
+            {stages.current?.type === 'fix' || stages.current?.type === 'build' ? (
               <span className="hidden md:inline font-mono text-[10px] uppercase tracking-[0.14em] text-signal-300">Coding exercise</span>
             ) : stages.current?.type === 'close' ? (
               <span className="hidden md:inline font-mono text-[10px] uppercase tracking-[0.14em] text-signal-300">Ask us anything</span>
             ) : progress.max > 0 && (
               <div className="hidden md:flex items-center gap-3">
-                <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-cream/45">{stages.current?.type === 'defend' ? 'About your work · ' : 'Q '}{String(Math.max(progress.q, 1)).padStart(2, '0')} / {String(progress.max).padStart(2, '0')}</span>
+                <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-cream/45">{stages.current?.type === 'defend' ? 'About your work · ' : stages.current?.type === 'read' ? 'The code · ' : 'Q '}{String(Math.max(progress.q, 1)).padStart(2, '0')} / {String(progress.max).padStart(2, '0')}</span>
                 <span className="flex gap-1">{Array.from({ length: progress.max }, (_, i) => <span key={i} className={`h-1 w-5 ${i < Math.max(progress.q, 1) ? 'bg-brand-500' : 'bg-white/12'}`} />)}</span>
               </div>
             )}
@@ -751,7 +812,8 @@ export default function InterviewRoom({ roomId }) {
               <div className="animate-fade-up">
                 <p className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-signal-300">(01) Interview room / Lobby</p>
                 <h1 className="display text-[44px] sm:text-[64px] mt-6">Hi {firstName}.<br /><span className="text-cream/35">Ready when you are.</span></h1>
-                <p className="mt-6 max-w-md text-[15px] leading-relaxed text-cream/60">This is {typedMode ? 'an' : 'a spoken'} interview for the <span className="text-cream">{room.role_title}</span> role. An AI interviewer asks each question out loud and shows it on screen, and you {typedMode ? 'type your answer' : 'answer by speaking'}. Take your time; there are no trick questions.{coding && ' Part of it is a short coding exercise in the browser, so use a laptop or desktop.'}{(room.stages || []).some(s => s.type === 'defend') && ' Afterwards, the interviewer asks a few questions about your own work on it.'}{(room.stages || []).some(s => s.type === 'close') && ' At the end, there\'s time for your own questions about the role.'}</p>
+                <p className="mt-6 max-w-md text-[15px] leading-relaxed text-cream/60">This is {typedMode ? 'an' : 'a spoken'} interview for the <span className="text-cream">{room.role_title}</span> role. An AI interviewer asks each question out loud and shows it on screen, and you {typedMode ? 'type your answer' : 'answer by speaking'}. Take your time; there are no trick questions.{reading && coding ? ' You’ll also read some code and talk it through, then do a short coding exercise in the browser, so use a laptop or desktop.'
+                  : coding ? ' Part of it is a short coding exercise in the browser, so use a laptop or desktop.' : reading ? ' Part of it is reading some code and talking it through, so use a laptop or desktop.' : ''}{(room.stages || []).some(s => s.type === 'defend') && ' Afterwards, the interviewer asks a few questions about your own work on it.'}{(room.stages || []).some(s => s.type === 'close') && ' At the end, there\'s time for your own questions about the role.'}</p>
               </div>
               <div className="animate-fade-up" style={{ animationDelay: '100ms' }}>
                 <dl className="grid grid-cols-2 sm:grid-cols-3 border-t border-white/[0.08]">
@@ -831,8 +893,8 @@ export default function InterviewRoom({ roomId }) {
                   </p>
                   <div className="mt-3 border border-white/10 px-4 py-3 flex flex-wrap items-center gap-3">
                     <span className="flex-1 min-w-[200px] text-[13px] leading-relaxed text-cream/70">
-                      {tourDone ? 'You’ve seen the coding workspace: the tickets, the editor, the tests and how to submit.'
-                        : 'See the coding workspace before the interview: the tickets, the editor, the tests and how to submit a fix.'}
+                      {tourDone ? `You’ve seen the coding workspace: the tickets${room.ai_rules?.build || (room.stages || []).some(s => s.type === 'build') ? ', the feature' : ''}, the editor, the tests and how to submit.`
+                        : `See the coding workspace before the interview: the tickets${(room.stages || []).some(s => s.type === 'build') ? ', the feature' : ''}, the editor, the tests and how to submit.`}
                     </span>
                     <button type="button" onClick={() => setTourOpen(true)}
                       className="h-9 px-4 border border-white/15 hover:border-cream/50 font-mono text-[10.5px] uppercase tracking-[0.12em] text-cream/80 hover:text-cream">
@@ -845,7 +907,7 @@ export default function InterviewRoom({ roomId }) {
               <div>
                 <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-cream/45">{step(coding ? 3 : 2)} / Consent and rules</p>
                 <IntegrityNotice coding={coding} />
-                <AiRules rules={room.ai_rules} coding={coding} />
+                <AiRules rules={room.ai_rules} coding={coding} reading={reading} />
                 <label className="mt-3 flex items-start gap-3 border border-white/10 hover:border-white/20 p-4 text-[13px] leading-relaxed cursor-pointer select-none transition-colors">
                   <input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} className="mt-[3px] w-4 h-4 shrink-0" />
                   <span className="text-cream/65">I agree that this interview will be recorded and transcribed, and that my answers will be assessed by an AI system and reviewed by the hiring team. Members of the hiring team may follow the interview live{coding ? ', including your code as you write it,' : ''} and suggest topics to the interviewer. I've read what this page notes and the rules for AI, above.</span>
@@ -862,7 +924,7 @@ export default function InterviewRoom({ roomId }) {
               </div>
             </section>
             {tourOpen && (
-              <WorkspaceTour rules={room.ai_rules} defend={(room.stages || []).some(s => s.type === 'defend')}
+              <WorkspaceTour rules={room.ai_rules} defend={(room.stages || []).some(s => s.type === 'defend')} build={(room.stages || []).some(s => s.type === 'build')}
                 onClose={(result) => { setTourOpen(false); if (result === 'done') setTourDone(true); }} />
             )}
           </div>
@@ -878,7 +940,7 @@ export default function InterviewRoom({ roomId }) {
         {stage === STAGE.LIVE && workspaceClient && (
           <div className="flex-1 min-h-0 flex flex-col h-[calc(100vh-4rem)]">
             <FullscreenGate record={recordIntegrity} active={!codingOver}>
-              <WorkspaceView client={workspaceClient} onEnded={() => { setCodingOver(true); setTimeout(continueAfterCoding, 2500); }}
+              <WorkspaceView client={workspaceClient} onStage={onWorkStage} onEnded={() => { setCodingOver(true); setTimeout(continueAfterCoding, 2500); }}
                 endedLabel="That's the end of the coding exercise."
                 endedActions={stages.list.some(s => s.type === 'defend' && s.status !== 'done') && (
                   <p className="text-[13px] text-cream/55">Your interviewer is preparing a few questions about your work…</p>
@@ -887,9 +949,30 @@ export default function InterviewRoom({ roomId }) {
           </div>
         )}
 
-        {stage === STAGE.LIVE && !workspaceClient && (
-          <div className="flex-1 grid lg:grid-cols-[1fr_400px] min-h-0 max-h-[calc(100vh-4rem)]">
-            <section className="relative flex flex-col items-center justify-center px-6 sm:px-10 py-10 gap-10 min-h-0">
+        {stage === STAGE.LIVE && !workspaceClient && readCode && (
+          <ReadCodeView read={readCode}>
+            <div className="px-5 py-4 border-b border-white/[0.07] shrink-0">
+              <p className={`font-mono text-[10px] uppercase tracking-[0.14em] min-h-[1rem] flex items-center gap-2 ${agentState === 'speaking' ? 'text-signal-300' : agentState === 'listening' && !muted ? 'text-brand-400' : 'text-cream/45'}`} aria-live="polite">
+                {agentState === 'speaking' ? <Volume2 size={12} /> : agentState === 'listening' && !muted ? <Mic size={12} />
+                  : agentState === 'thinking' || agentState === 'processing' ? <Loader2 size={12} className="animate-spin" /> : null}
+                {status.label || 'Standing by'}
+              </p>
+              {lastQuestion && <p key={lastQuestion} className="mt-3 text-[17px] leading-snug text-cream animate-fade-up">{lastQuestion}</p>}
+              {liveCaption && agentState === 'listening' && <p className="mt-3 text-[13.5px] italic text-cream/50">“{liveCaption}”</p>}
+              {connectionLost && <p className="mt-3 font-mono text-[10.5px] uppercase tracking-[0.12em] text-rose-300">Connection lost · reconnecting</p>}
+              {notice && <p className="mt-3 text-[13px] text-amber-300">{notice}</p>}
+            </div>
+            <div className="p-3 border-b border-white/[0.07] shrink-0">{answerControls}</div>
+            {transcriptPanel}
+          </ReadCodeView>
+        )}
+
+        {/* On wide screens the row is exactly the window's height below the header (an auto row would grow with
+            the transcript, and its scrolling to the latest turn would push the header off screen): the
+            transcript scrolls in its column, and a long question scrolls in its own. */}
+        {stage === STAGE.LIVE && !workspaceClient && !readCode && (
+          <div className="flex-1 grid lg:grid-cols-[1fr_400px] lg:grid-rows-[minmax(0,1fr)] min-h-0 max-h-[calc(100vh-4rem)]">
+            <section className="relative flex flex-col items-center justify-center-safe px-6 sm:px-10 py-10 gap-10 min-h-0 lg:overflow-y-auto">
               <VoiceRing state={(typedMode || typing) && agentState === 'idle' ? 'typing' : muted && agentState === 'listening' ? 'muted' : agentState} level={micLevel} />
               <div className="text-center max-w-[760px]">
                 <p className={`font-mono text-[10.5px] uppercase tracking-[0.14em] min-h-[1rem] ${agentState === 'speaking' ? 'text-signal-300' : agentState === 'listening' && !muted ? 'text-brand-400' : 'text-cream/45'}`} aria-live="polite">{status.label || 'Standing by'}</p>
@@ -900,53 +983,12 @@ export default function InterviewRoom({ roomId }) {
               </div>
 
               <div className="w-full max-w-[720px]">
-                {typedMode || typing ? (
-                  <form onSubmit={handleTypedSubmit} className="border border-white/15 bg-ink-2/80 backdrop-blur">
-                    <label htmlFor="typed-answer" className="sr-only">Your answer</label>
-                    <textarea id="typed-answer" ref={typedBoxRef} autoFocus={typing} rows={typedMode ? 5 : 3} value={typedAnswer}
-                      onChange={e => setTypedAnswer(e.target.value)}
-                      onPaste={e => notePaste(e.clipboardData?.getData('text/plain'), 'paste')}
-                      onDrop={e => notePaste(e.dataTransfer?.getData('text/plain'), 'drop')}
-                      onCopy={() => { ownClipRef.current = window.getSelection()?.toString() || ''; }}
-                      onCut={() => { ownClipRef.current = window.getSelection()?.toString() || ''; }}
-                      onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleTypedSubmit(e); }}
-                      placeholder="Type your answer here" className="block w-full resize-y min-h-[84px] max-h-[40vh] bg-transparent px-4 py-3 text-[14.5px] leading-relaxed text-cream placeholder:text-cream/30 focus:outline-none" />
-                    <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.08] p-2">
-                      <button type="button" onClick={repeatQuestion} disabled={agentState === 'thinking' || agentState === 'processing'}
-                        className="h-9 px-3 inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-[0.12em] text-cream/70 hover:text-cream disabled:opacity-30"><RotateCcw size={13} /> Repeat</button>
-                      {(typing || voiceReady) && (
-                        <button type="button" onClick={switchToVoice} disabled={!voiceReady}
-                          className="h-9 px-3 inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-[0.12em] text-cream/70 hover:text-cream disabled:opacity-30"><Mic size={13} /> Voice</button>
-                      )}
-                      <span className="ml-auto hidden sm:inline font-mono text-[9.5px] uppercase tracking-[0.12em] text-cream/35">⌘ or Ctrl + Enter</span>
-                      <button type="submit" disabled={!typedAnswer.trim() || agentState === 'thinking' || agentState === 'processing'}
-                        className="h-9 px-4 bg-brand-500 hover:bg-brand-600 text-white font-mono text-[10.5px] uppercase tracking-[0.12em] disabled:opacity-35 inline-flex items-center gap-1.5"><Send size={13} /> Send answer</button>
-                    </div>
-                  </form>
-                ) : (
-                  <div className="flex flex-wrap items-stretch justify-center border border-white/[0.1] bg-ink-2/70 backdrop-blur divide-x divide-white/[0.08]">
-                    <DockButton onClick={toggleMute} active={muted} tone={muted ? 'rose' : undefined} icon={muted ? MicOff : Mic}>{muted ? 'Unmute' : 'Mute'}</DockButton>
-                    <DockButton primary disabled={agentState !== 'listening' || muted} onClick={() => submitRef.current?.()} icon={CheckCircle}>I'm done answering</DockButton>
-                    <DockButton disabled={agentState === 'thinking' || agentState === 'processing' || !awaitingRef.current} onClick={repeatQuestion} icon={RotateCcw}>Repeat</DockButton>
-                    <DockButton onClick={() => { stopListening(); setAgentState(st => (st === 'listening' ? 'idle' : st)); setTyping(true); }} icon={Keyboard}>Type</DockButton>
-                  </div>
-                )}
+                {answerControls}
               </div>
             </section>
 
             <aside className="hidden lg:flex flex-col min-h-0 border-l border-white/[0.07] bg-ink-2/40">
-              <div className="flex items-center justify-between px-6 h-12 border-b border-white/[0.07] font-mono text-[10px] uppercase tracking-[0.14em] text-cream/45">
-                <span>Transcript</span><span>{String(answered).padStart(2, '0')} answered</span>
-              </div>
-              <ol className="flex-1 overflow-y-auto px-6 py-5 space-y-5" aria-live="polite">
-                {transcript.map((turn, i) => (
-                  <li key={i} className="animate-fade-in">
-                    <p className={`font-mono text-[9.5px] uppercase tracking-[0.14em] ${turn.speaker === 'candidate' ? 'text-brand-400' : 'text-signal-300'}`}>{String(i + 1).padStart(2, '0')} · {turn.speaker === 'candidate' ? `You${turn.mode === 'typed' ? ' · typed' : ''}` : 'Interviewer'}</p>
-                    <p className={`mt-1.5 text-[13.5px] leading-relaxed ${turn.speaker === 'candidate' ? 'text-cream/70' : 'text-cream/90'}`}>{turn.text}</p>
-                  </li>
-                ))}
-                <div ref={transcriptEndRef} />
-              </ol>
+              {transcriptPanel}
             </aside>
           </div>
         )}

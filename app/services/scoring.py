@@ -12,17 +12,19 @@ written by a language model:
 Ratings use the kit's 1–4 anchored scale: 1 = no or incorrect evidence, 2 = partial with clear
 gaps, 3 = meets the bar, 4 = exceeds it.
 
-With a coding stage, the competencies its tests can measure (Debugging and Testing) join the
-scorecard with ratings measured from the final hidden grading (app/workspace/grading.py) by the
-rules in measure_debugging() and measure_testing(); the coding task then carries CODING_SHARE of the
-overall rating and the kit's competencies the rest.
+With coding stages, the competencies their tests can measure join the scorecard with ratings measured
+from the final hidden grading (app/workspace/grading.py): Debugging after Fix, Building after Build,
+Testing after either, by the rules in measure_debugging(), measure_building() and measure_testing().
+The coding task then carries CODING_SHARE of the overall rating and the kit's competencies the rest.
 
 With a Defend stage, the task judges also rate the candidate's answers about their own work
 (app/agents/evaluator_v2.py). A competency both measured and defended blends them: MEASURED_SHARE
 for the tests, the rest for Defend, at the lower of the two confidences; when the two are
-EXPLANATION_GAP or more apart, a person should look (defend_review). Code reading and judgment with
-AI, which no test measures, join the scorecard from Defend alone, when a Defend question asked
-about them.
+EXPLANATION_GAP or more apart, a person should look (defend_review). Judgment with AI, which no test
+measures, joins the scorecard from Defend alone, when a Defend question asked about it.
+
+With a Read stage, the read judges rate Code reading from the candidate's answers about code they read
+without AI. When Defend also asked about it, the two blend: READ_SHARE for Read, the rest for Defend.
 """
 from __future__ import annotations
 
@@ -38,6 +40,9 @@ CONFLICT_SPREAD = 2                   # judges this far apart → a human should
 CODING_SHARE = 0.5                    # with a graded coding stage, its share of the overall rating
 CODING_PREFIX = "task."               # scorecard ids of the coding task's competencies ("task.debugging")
 MEASURED_SHARE = 0.6                  # a competency both measured and defended: the tests' share (plan §5.3)
+READ_SHARE = 0.5                      # code reading rated from both the Read and the Defend answers: Read's share
+STRONG_TESTS = 0.6                    # their tests catch at least this share of the seeded bugs: Testing 4
+MIN_SEEDED = 3                        # …out of at least this many
 EXPLANATION_GAP = 2                   # tests and Defend this far apart on a competency → a person should look
 CONFIDENCE_ORDER = ("none", "low", "medium", "high")
 
@@ -309,16 +314,27 @@ def measure_debugging(g: dict[str, Any]) -> dict[str, Any]:
     return {"rating": float(max(1, base - broke)), "facts": facts}
 
 
+def _strong(strength: dict[str, Any]) -> bool:
+    return bool(strength.get("checked")) and strength.get("score") is not None \
+        and int(strength.get("seeded") or 0) >= MIN_SEEDED and float(strength["score"]) >= STRONG_TESTS
+
+
 def measure_testing(g: dict[str, Any]) -> dict[str, Any]:
     """Testing, from how they used and wrote tests.
-      3  one of their own tests reproduces a bug: it fails with an assertion on the starting code and
-         passes on their final code
+      4  their tests are strong: run against the reference solution with bugs seeded into it one at a
+         time (the bugs of the tickets they reached and, after Build, the feature's), they catch at least
+         STRONG_TESTS of at least MIN_SEEDED seeded bugs
+      3  one of their own tests reproduces a bug (it fails with an assertion on the starting code and
+         passes on their final code), or checks the new feature (it catches one of its seeded bugs)
       2  they ran the tests, or wrote tests that don't reproduce a bug
       1  they never ran or wrote a test
-    A 4 (focused tests for the edge cases) needs a person's judgment, so the measured rating stops at 3."""
+    Without the seeded-bug check (a grading from before it existed), the measured rating stops at 3."""
     own = g.get("own_tests") or {}
+    strength = g.get("test_strength") or {}
     runs = int(g.get("test_runs") or 0)
-    rating = 3 if own.get("reproducing") else 2 if (runs or own.get("files")) else 1
+    checks_feature = int(strength.get("mutants_caught") or 0) > 0
+    rating = (4 if _strong(strength) else 3 if own.get("reproducing") or checks_feature
+              else 2 if (runs or own.get("files")) else 1)
     facts = [f"Ran the tests {_times(runs)}." if runs else "Never ran the tests."]
     files = ", ".join(own.get("files") or [])
     total, passed, repro = int(own.get("total") or 0), int(own.get("passed") or 0), own.get("reproducing") or []
@@ -341,15 +357,82 @@ def measure_testing(g: dict[str, Any]) -> dict[str, Any]:
             facts.append(f"{lead} a bug: {repro[0]} fails on the starting code and passes after the fix.")
         elif own.get("checked") is False:
             facts.append("Couldn't check whether their tests reproduce a bug.")
-        else:
+        elif not checks_feature:
             facts.append(("It doesn't reproduce a bug (it" if total == 1 else "None of them reproduces a bug (each")
                          + " passes on the starting code too, or fails for another reason).")
-    if rating == 3:
+    facts += strength_facts(strength)
+    if rating == 3 and not strength:
         facts.append("A 4 (focused tests for the edge cases) needs a person's judgment, so the measured rating stops at 3.")
     return {"rating": float(rating), "facts": facts}
 
 
-MEASURED = {"debugging": measure_debugging, "testing": measure_testing}
+def strength_facts(strength: dict[str, Any]) -> list[str]:
+    """How strong their own tests are, in words (empty without the check)."""
+    if not strength:
+        return []
+    if not strength.get("checked") or strength.get("score") is None:
+        return [f"Couldn't measure how strong their tests are: {str(strength.get('reason') or 'no result').rstrip('.')}."]
+    seeded, caught = int(strength["seeded"]), int(strength["caught"])
+    missed = [b["title"] for b in strength.get("bugs") or [] if not b.get("caught")]
+    out = [f"Against the reference solution with bugs seeded into it, their tests caught {caught} of {seeded} "
+           f"({round(100 * caught / seeded)}%)" + (f"; they missed: {'; '.join(missed[:4])}." if missed else ".")]
+    if int(strength.get("invalid") or 0):
+        out.append(f"{_n(int(strength['invalid']), 'test')} of theirs didn't pass on the reference solution, so "
+                   f"{'it doesn' if int(strength['invalid']) == 1 else 'they don'}'t count.")
+    if seeded < MIN_SEEDED:
+        out.append(f"With only {seeded} seeded, that can't show strong tests (a 4 needs at least {MIN_SEEDED}).")
+    return out
+
+
+def measure_building(g: dict[str, Any]) -> dict[str, Any]:
+    """Building, from the Build stage's feature on the final code.
+      4  the feature is accepted (every acceptance check passes), they wrote a plan, and the linter
+         finds nothing new in their changes
+      3  the feature is accepted
+      2  part of it works: some of the checks it needs pass
+      1  not built
+    When the final code doesn't run, a feature accepted when submitted counts as accepted (at most 3).
+    Without a Fix stage, every official test their changes broke takes a point off (with one, Debugging
+    takes it)."""
+    f = g.get("feature") or {}
+    ran = bool(g.get("ran"))
+    lint = g.get("lint") or {}
+    if not f:
+        return {"rating": 1.0, "facts": ["They didn't get to the feature."]}
+    accepted = f.get("state") == "accepted" if ran else bool(f.get("submitted"))
+    clean = bool(lint.get("checked")) and not int(lint.get("count") or 0)
+    base = 4 if accepted and f.get("plan") and clean and ran else 3 if accepted else 2 if ran and f.get("state") == "partly" else 1
+    facts = []
+    if not ran:
+        facts.append(f"The final code couldn't be tested ({why_uncertain(g)}), so only a feature accepted when "
+                     f"submitted counts: {'it was' if accepted else 'it was not'}.")
+    elif accepted:
+        facts.append(f"Built “{f.get('ticket_title') or f.get('title')}”: all {f.get('tests_total')} acceptance checks pass "
+                     f"on the final code.")
+    else:
+        facts.append(f"“{f.get('ticket_title') or f.get('title')}”: {f.get('tests_passed') or 0} of {f.get('tests_total')} "
+                     f"acceptance checks pass on the final code" + (" (part of it works)." if base == 2 else "."))
+    if f.get("submitted"):
+        facts.append(f"Submitted it {_times(int(f.get('submissions') or 1))}; it was accepted during the stage.")
+    elif f.get("submissions"):
+        facts.append(f"Submitted it {_times(int(f['submissions']))}; it wasn't accepted during the stage.")
+    facts.append(f"Wrote a plan first ({_n(int(f.get('plans') or 1), 'version')})." if f.get("plan") else "Wrote no plan.")
+    if lint.get("checked"):
+        n = int(lint.get("count") or 0)
+        facts.append("The linter finds nothing new in their changes." if not n else
+                     f"The linter finds {_n(n, 'new warning')} in their changes: "
+                     + "; ".join(f"{w['path']}: {w['message']}" for w in (lint.get("new") or [])[:3]) + ".")
+    else:
+        facts.append("The linter couldn't run, so a 4 can't be confirmed.")
+    broke = 0 if "fix" in (g.get("work_stages") or ["fix"]) else int(g.get("regression_count") or 0)
+    if broke:
+        facts.append(f"Their changes broke {_n(broke, 'test')} that passed before: "
+                     f"{', '.join(g.get('regressions') or [])} (−{broke}).")
+    return {"rating": float(max(1, base - broke)), "facts": facts}
+
+
+MEASURED = {"debugging": measure_debugging, "testing": measure_testing, "building": measure_building}
+MEASURED_IN = {"debugging": ("fix",), "testing": ("fix", "build"), "building": ("build",)}   # the stages that show it
 
 
 def blend(tests: float, defend: float) -> float:
@@ -361,20 +444,53 @@ def lower_confidence(a: str, b: str) -> str:
     return min(a, b, key=CONFIDENCE_ORDER.index)
 
 
+def _rated(r: dict[str, Any] | None) -> bool:
+    return bool(r) and r.get("rating") is not None
+
+
+def judged_only(defend: dict[str, Any] | None, read: dict[str, Any] | None) -> dict[str, Any]:
+    """A competency no test measures, from the Read answers, the Defend answers, or both (READ_SHARE for
+    Read, at the lower confidence)."""
+    common = {"facts": [], "caveat": None}
+    if _rated(read) and _rated(defend):
+        return {**read, **common, "basis": "read+defend",
+                "rating": round(READ_SHARE * read["rating"] + (1 - READ_SHARE) * defend["rating"], 2),
+                "confidence": lower_confidence(read["confidence"], defend["confidence"]),
+                "spread": max(read.get("spread") or 0, defend.get("spread") or 0),
+                "votes": [*(read.get("votes") or []), *(defend.get("votes") or [])],
+                "evidence": [*(read.get("evidence") or []), *(defend.get("evidence") or [])],
+                "defend_rationale": defend.get("rationale") or "",
+                "parts": {"read": read["rating"], "defend": defend["rating"]}}
+    if read is not None and (_rated(read) or not _rated(defend)):
+        return {**read, **common, "basis": "read", "parts": {"read": read.get("rating")},
+                **({"defend_rationale": "The Defend answers gave no verifiable evidence for this."} if defend else {})}
+    return {**(defend or {}), **common, "basis": "defend", "parts": {"defend": (defend or {}).get("rating")}}
+
+
 def coding_part(grading: dict[str, Any] | None, task_competencies: list[dict[str, Any]],
-                defended: dict[str, dict[str, Any]] | None = None, asked: set[str] | None = None
+                defended: dict[str, dict[str, Any]] | None = None, asked: set[str] | None = None,
+                read: dict[str, dict[str, Any]] | None = None, work_stages: list[str] | None = None
                 ) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
     """The coding task's competencies as scorecard rows ("task.<id>", weights within the coding part), with
     their results.
 
-    Without Defend (`defended` None), only what the tests measure joins the scorecard: code reading and
-    judgment with AI aren't added, so they can't make the evidence look thin. `defended` is the task
-    judges' combined ratings of the Defend answers (combine(), keyed by the task's own ids) and `asked`
-    the competencies Defend's answered questions were about: a measured competency then blends the two
-    (blend()), and one no test measures joins from Defend alone, when Defend asked about it."""
+    Only what the reached coding stages measure joins the scorecard from the tests (`work_stages`, by
+    default the grading's: Debugging after Fix, Building after Build, Testing after either). Without
+    Defend (`defended` None), code reading and judgment with AI aren't added, so they can't make the
+    evidence look thin. `defended` is the task judges' combined ratings of the Defend answers (combine(),
+    keyed by the task's own ids) and `asked` the competencies Defend's answered questions were about: a
+    measured competency then blends the two (blend()), and one no test measures joins from Defend alone,
+    when Defend asked about it. `read` is the read judges' combined ratings of the Read answers (Code
+    reading), which joins from Read, or from Read and Defend blended (judged_only())."""
     grading = grading or {"status": "not_graded", "reason": "the coding task hasn't been graded"}
-    defended, asked = defended or {}, asked or set()
-    included = [c for c in task_competencies if c.get("id") in MEASURED or (c.get("id") in asked and c.get("id") in defended)]
+    defended, asked, read = defended or {}, asked or set(), read or {}
+    reached = set(work_stages if work_stages is not None else grading.get("work_stages") or ["fix"])
+
+    def measured(cid: str | None) -> bool:
+        return cid in MEASURED and bool(reached & set(MEASURED_IN[cid]))
+
+    included = [c for c in task_competencies if measured(c.get("id")) or c.get("id") in read
+                or (c.get("id") in asked and c.get("id") in defended)]
     weights = [max(0.0, float(c.get("weight") or 0)) for c in included]
     total = sum(weights)
     caveat = why_uncertain(grading)
@@ -387,9 +503,8 @@ def coding_part(grading: dict[str, Any] | None, task_competencies: list[dict[str
                      "anchors": c.get("anchors") if all((c.get("anchors") or {}).get(k) for k in "1234") else dict(GENERIC_ANCHORS),
                      "source": "coding"})
         judged = defended.get(c["id"]) if c["id"] in asked else None
-        if c["id"] not in MEASURED:                       # code reading, judgment with AI: Defend alone
-            results[cid] = {**judged, "basis": "defend", "facts": [], "caveat": None,
-                            "parts": {"defend": judged.get("rating")}}
+        if not measured(c["id"]):                         # code reading, judgment with AI: Read and/or Defend
+            results[cid] = judged_only(judged, read.get(c["id"]))
             continue
         if grading.get("status") == "graded":
             m = MEASURED[c["id"]](grading)

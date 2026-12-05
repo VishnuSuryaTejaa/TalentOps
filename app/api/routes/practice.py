@@ -27,7 +27,7 @@ from app.auth import require_roles
 from app.rooms import stages
 from app.services import doc_store, scoring
 from app.workspace import assistant, controller, events, grading, tasks
-from app.workspace.assistant import AskIn, DecisionIn, HypothesisIn
+from app.workspace.assistant import AskIn, DecisionIn, HypothesisIn, PlanIn
 from app.workspace.runner import SandboxError, runner_kind
 
 router = APIRouter(tags=["practice"])
@@ -43,6 +43,10 @@ class FileIn(BaseModel):
 
 class PracticeIn(BaseModel):
     ai_policy: str | None = Field(None, pattern="^(pair|explain|off)$")    # the assistant, as a recruiter can choose it
+    stage: str = Field("fix", pattern="^(fix|build)$")                     # the bug tickets, or the feature on its own
+
+
+PRACTICE_TEMPLATES = {"fix": "practice", "build": "practice_build"}
 
 
 class PracticeHost:
@@ -89,16 +93,18 @@ async def open_practice(task_id: str, body: PracticeIn | None = None, user: dict
     if runner_kind() == "none":
         raise HTTPException(status_code=503, detail="Coding workspaces need Vercel Sandbox, which isn't set up here.")
     pid = hashlib.sha256(user["email"].lower().encode()).hexdigest()[:10] + "-" + task_id
+    want = body.stage if body else "fix"
     old = doc_store.get_doc(COLLECTION, pid)
     if old:
         stages.tick(old["flow"], dt.datetime.now(dt.timezone.utc))   # an old run's time may have run out
-        if controller.is_active(old["flow"]) and not old["fix"].get("closed"):
+        same = (controller.work_stage(old["flow"]) or {}).get("type", "fix") == want
+        if same and controller.is_active(old["flow"]) and not old["fix"].get("closed"):
             return await _do(pid, user, "view")                # carry on where they left off
         if not old["fix"].get("closed"):
             await controller.finish(old["fix"])                 # finished or expired: start a fresh run
         events.delete_all("pr", pid)                            # under the same id, with a log of its own
         assistant.delete_all(("pr", pid))
-    flow = stages.begin(stages.build("practice", ai_policy=body.ai_policy if body else None),
+    flow = stages.begin(stages.build(PRACTICE_TEMPLATES[want], ai_policy=body.ai_policy if body else None),
                         dt.datetime.now(dt.timezone.utc))
     try:
         fix = await controller.open_fix(pid, task_id, flow, prefix="pr")
@@ -149,6 +155,11 @@ async def practice_submit(pid: str, user: dict = Depends(STAFF)) -> dict[str, An
 @router.post("/api/practice/{pid}/done")
 async def practice_done(pid: str, user: dict = Depends(STAFF)) -> dict[str, Any]:
     return await _do(pid, user, "done")
+
+
+@router.post("/api/practice/{pid}/plan")
+async def practice_plan(pid: str, body: PlanIn, user: dict = Depends(STAFF)) -> dict[str, Any]:
+    return await _do(pid, user, "plan", text=body.text)
 
 
 @router.get("/api/practice/{pid}/assistant")

@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { Play, Pause, ShieldCheck, ShieldAlert, FileCode2, FileText, GitCompare, Eye, CheckCircle2, XCircle, Loader2 } from 'lucide-react';
-import { clock, moments, prepare, stateAt } from './replay';
+import { clock, featureVerdict, moments, prepare, stateAt } from './replay';
 import AssistantLog from './AssistantLog';
 
 /* Replay of a coding stage: scrub or play through it, see the files exactly as they were at any
@@ -68,6 +68,10 @@ export default function ReplayView({ data, focus = null }) {
   const span = model.t1 - model.t0;
   const pos = (at) => `${Math.min(100, Math.max(0, ((at - model.t0) / span) * 100))}%`;
   const run = state.lastRun;
+  // The feature's plan as it stood at this moment (every version is kept).
+  const plans = data.feature?.plan_history || [];
+  const planIndex = plans.reduce((k, p, i) => (Date.parse(p.at) <= t ? i : k), -1);
+  const planAt = planIndex >= 0 ? { ...plans[planIndex], version: planIndex + 1 } : null;
 
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-ink text-cream">
@@ -147,13 +151,16 @@ export default function ReplayView({ data, focus = null }) {
               : run.type === 'tests'
                 ? <>{run.failed ? <XCircle size={13} className="text-rose-300" /> : <CheckCircle2 size={13} className="text-emerald-300" />}
                   <span className="text-cream/75">Last test run ({clock(run.at_ms - model.t0)}): {run.passed} of {run.total} passed{run.failing?.length ? ` · failing: ${run.failing.join(', ')}` : ''}</span></>
-                : <>{run.fixed ? <CheckCircle2 size={13} className="text-emerald-300" /> : <XCircle size={13} className="text-amber-200" />}
-                  <span className="text-cream/75">Last submission ({clock(run.at_ms - model.t0)}): ticket {run.ticket} {run.fixed ? 'fixed' : 'not fixed yet'}</span></>}
+                : run.feature != null
+                  ? <>{run.accepted ? <CheckCircle2 size={13} className="text-emerald-300" /> : <XCircle size={13} className="text-amber-200" />}
+                    <span className="text-cream/75">Last submission ({clock(run.at_ms - model.t0)}): the feature, {featureVerdict(run)}</span></>
+                  : <>{run.fixed ? <CheckCircle2 size={13} className="text-emerald-300" /> : <XCircle size={13} className="text-amber-200" />}
+                    <span className="text-cream/75">Last submission ({clock(run.at_ms - model.t0)}): ticket {run.ticket} {run.fixed ? 'fixed' : 'not fixed yet'}</span></>}
           </div>
         </section>
 
         <aside className="min-h-0 overflow-y-auto border-l border-white/[0.07]">
-          <p className="px-4 h-9 flex items-center font-mono text-[9.5px] uppercase tracking-[0.14em] text-cream/40 border-b border-white/[0.07]">Tickets</p>
+          <p className="px-4 h-9 flex items-center font-mono text-[9.5px] uppercase tracking-[0.14em] text-cream/40 border-b border-white/[0.07]">{data.feature ? 'Tickets and the feature' : 'Tickets'}</p>
           <ol className="px-4 py-2 space-y-1.5 text-[12px]">
             {(data.tickets || []).map(tk => (
               <li key={tk.n} className="text-cream/70">
@@ -161,6 +168,13 @@ export default function ReplayView({ data, focus = null }) {
                 <span className="block text-cream/40">Bug: {tk.bug_title} · {tk.status === 'done' ? 'fixed' : tk.status.replace(/_/g, ' ')}</span>
               </li>
             ))}
+            {data.feature && (
+              <li className="text-cream/70">
+                <span className="font-mono text-cream/40 mr-1.5">F</span>{data.feature.title}
+                <span className="block text-cream/40">Feature · {data.feature.status === 'done' ? 'accepted' : (data.feature.status || '').replace(/_/g, ' ')}</span>
+                {planAt && <span className="block mt-1 whitespace-pre-line text-cream/55">Plan{planAt.version > 1 ? ` (version ${planAt.version})` : ''} at this point: {planAt.text}</span>}
+              </li>
+            )}
           </ol>
           <AssistantLog assistant={data.assistant} events={model.events} t0={model.t0} openRef={focus?.ref}
             onJump={at => { setPlaying(false); setT(at); }} />

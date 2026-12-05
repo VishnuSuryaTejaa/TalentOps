@@ -1,8 +1,9 @@
 import React from 'react';
-import { CheckCircle2, CircleDot, CircleDashed, CircleHelp, FlaskConical, Fingerprint } from 'lucide-react';
+import { CheckCircle2, CircleDot, CircleDashed, CircleHelp, FlaskConical, Fingerprint, ShieldCheck, ScanText } from 'lucide-react';
 
-/* The final hidden grading of a coding stage (app/workspace/grading.py): what the hidden tests say
-   about the candidate's final code, ticket by ticket. Facts only: the ratings they lead to are
+/* The final hidden grading of the coding stages (app/workspace/grading.py): what the hidden tests say
+   about the candidate's final code, ticket by ticket and for the feature, how strong their own tests are
+   (run against bugs seeded into the reference solution), and new lint warnings. Facts only: the ratings they lead to are
    computed by documented rules (app/services/scoring.py). Staff only, never the candidate.
    `dark` for the full-screen workspace. */
 
@@ -12,6 +13,8 @@ const STATE = {
   not_fixed: ['Not fixed', CircleDashed],
   unknown: ["Couldn't be tested", CircleHelp],
 };
+const FEATURE_STATE = { accepted: ['Accepted', CheckCircle2, 'fixed'], partly: ['Partly built', CircleDot, 'partly'],
+  not_built: ['Not built', CircleDashed, 'not_fixed'], unknown: ["Couldn't be tested", CircleHelp, 'unknown'] };
 
 const THEME = {
   light: {
@@ -43,6 +46,64 @@ function ticketMeta(t) {
   else if (t.status === 'not_reached') parts.push('not reached');
   if (t.minutes != null) parts.push(`${t.minutes} min`);
   return parts.join(' · ');
+}
+
+function featureMeta(f) {
+  const parts = [`Feature · difficulty ${f.difficulty}`];
+  if (f.tests_passed != null) parts.push(`${f.tests_passed} of ${f.tests_total} acceptance tests pass`);
+  if (f.submitted) parts.push('accepted when submitted');
+  else if (f.status === 'not_reached') parts.push('not reached');
+  else if (f.submissions) parts.push(`submitted ${times(f.submissions)}, not accepted`);
+  if (f.minutes != null) parts.push(`${f.minutes} min`);
+  return parts.join(' · ');
+}
+
+// Their own tests against the reference solution with bugs seeded into it: how many they catch.
+function Strength({ s, c }) {
+  if (!s) return null;
+  const pct = s.score != null ? Math.round(s.score * 100) : null;
+  return (
+    <div className={`text-[12.5px] ${c.body}`}>
+      <p className="flex items-start gap-1.5">
+        <ShieldCheck size={13} className={`mt-px shrink-0 ${c.mark}`} aria-hidden />
+        <span>Strength of their tests: {!s.checked || s.score == null
+          ? <span className={c.meta}>{s.reason || 'not measured'}</span>
+          : <><span className={`font-medium ${c.title}`}>caught {s.caught} of {plural(s.seeded, 'seeded bug')}</span> ({pct}%)
+            {s.invalid ? ` · ${plural(s.invalid, 'test')} of theirs fail${s.invalid === 1 ? 's' : ''} on the reference solution and ${s.invalid === 1 ? "doesn't" : "don't"} count` : ''}</>}
+        </span>
+      </p>
+      {s.bugs?.length > 0 && (
+        <ul className="mt-1 ml-[19px] space-y-0.5">
+          {s.bugs.map(b => (
+            <li key={`${b.kind}-${b.id}`} className="flex gap-1.5">
+              <span className={b.caught ? c.fixed : c.meta}>{b.caught ? 'caught' : 'missed'}</span>
+              <span className="min-w-0">{b.kind === 'bug' ? `Ticket ${b.ticket} bug: ` : 'Feature mutant: '}{b.title}
+                {b.caught && b.by?.length ? <span className={`font-mono text-[11px] ${c.meta}`}> · by {b.by.join(', ')}</span> : ''}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function Lint({ lint, c }) {
+  if (!lint?.checked || !lint.files) return null;
+  return (
+    <div className={`text-[12.5px] ${c.body}`}>
+      <p className="flex items-start gap-1.5">
+        <ScanText size={13} className={`mt-px shrink-0 ${c.mark}`} aria-hidden />
+        <span>Lint (pyflakes) on the {plural(lint.files, 'Python file')} they changed: {lint.count
+          ? <span className={c.bad}>{plural(lint.count, 'new warning')}</span> : 'no new warnings'}</span>
+      </p>
+      {lint.count > 0 && (
+        <ul className="mt-1 ml-[19px] space-y-0.5 font-mono text-[11px]">
+          {lint.new.map((w, i) => <li key={i}>{w.path}: {w.message}</li>)}
+          {lint.count > lint.new.length && <li>…</li>}
+        </ul>
+      )}
+    </div>
+  );
 }
 
 export default function GradingSummary({ grading: g, dark = false, changed }) {
@@ -88,6 +149,22 @@ export default function GradingSummary({ grading: g, dark = false, changed }) {
             </li>
           );
         })}
+        {g.feature && (() => {
+          const f = g.feature;
+          const [label, Icon, tone] = FEATURE_STATE[f.state] || FEATURE_STATE.unknown;
+          return (
+            <li key="feature" className="flex items-start gap-3 text-[13px]">
+              <Icon size={15} className={`mt-0.5 shrink-0 ${c[tone]}`} aria-hidden />
+              <span className="min-w-0 flex-1">
+                <span className={c.title}>{f.ticket_title || f.title}</span>
+                <span className={`block text-[12px] ${c.meta}`}><span className={`font-medium ${c[tone]}`}>{label}</span> · {featureMeta(f)}</span>
+                {f.plan
+                  ? <span className={`block mt-1 text-[12px] whitespace-pre-line ${c.body}`}>Plan{f.plans > 1 ? ` (version ${f.plans})` : ''}: {f.plan}</span>
+                  : f.status !== 'not_reached' && <span className={`block mt-1 text-[12px] ${c.meta}`}>No plan written.</span>}
+              </span>
+            </li>
+          );
+        })()}
       </ol>
       {broke > 0 && (
         <p className={`text-[12.5px] ${c.bad}`}>Broken by their changes: <span className="font-mono text-[11.5px]">{g.regressions.join(', ')}</span>{broke > g.regressions.length ? ' …' : ''}</p>
@@ -104,6 +181,8 @@ export default function GradingSummary({ grading: g, dark = false, changed }) {
         {` · ${g.test_runs ? `ran the tests ${times(g.test_runs)}` : 'never ran the tests'} · submitted ${plural(g.submissions || 0, 'fix', 'fixes')}`}
         {changed?.length ? ` · changed ${changed.join(', ')}` : ''}
       </p>
+      <Strength s={g.test_strength} c={c} />
+      <Lint lint={g.lint} c={c} />
       <p className={`flex items-start gap-1.5 text-[11.5px] ${c.meta}`}>
         <Fingerprint size={12} className="mt-px shrink-0" aria-hidden />
         <span>Graded {when(g.graded_at)} in a fresh sandbox from the stored final code <span className="font-mono">{g.files_hash}</span>; the same files always give this result.{g.task_changed ? ' The task has changed since the interview.' : ''}</span>

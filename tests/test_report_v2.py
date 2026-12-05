@@ -128,7 +128,7 @@ def test_the_assistant_profile_checks_what_happened_after_each_applied_change():
     assert a["applied_changes"] == [{"ref": "A1", "at_ms": at(4), "path": "shop/pricing.py", "lines": [10, 10],
                                      "checked_ms": at(5) + 40, "checked_by": "submit"}] and a["applied_checked"] == 1
     assert a["lines"] == {"from_assistant": 1, "added": 4}                        # one of their four added lines
-    assert a["exchanges"] == [{"ref": "A1", "at_ms": at(3.5), "ticket": 1, "message": "Why does 1000 miss?"}]
+    assert a["exchanges"] == [{"ref": "A1", "at_ms": at(3.5), "ticket": 1, "stage": "fix", "message": "Why does 1000 miss?"}]
 
 
 def test_pastes_and_pauses_are_listed_with_their_moments():

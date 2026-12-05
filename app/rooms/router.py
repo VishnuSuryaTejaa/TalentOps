@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 from app.auth import require_roles
 from app.rooms import interview_engine
 from app.rooms.room_manager import room_manager
-from app.workspace.assistant import AskIn, DecisionIn, HypothesisIn
+from app.workspace.assistant import AskIn, DecisionIn, HypothesisIn, PlanIn
 
 logger = logging.getLogger("talentops.rooms_router")
 
@@ -190,6 +190,12 @@ async def workspace_submit(room_id: str, x_workspace_token: str = Header("")) ->
 @router.post("/{room_id}/workspace/done")
 async def workspace_done(room_id: str, x_workspace_token: str = Header("")) -> dict[str, Any]:
     return await _workspace(room_id, x_workspace_token, "done")
+
+
+@router.post("/{room_id}/workspace/plan")
+async def workspace_plan(room_id: str, body: PlanIn, x_workspace_token: str = Header("")) -> dict[str, Any]:
+    """The candidate's plan for the Build stage's feature: they can revise it, and every version is kept."""
+    return await _workspace(room_id, x_workspace_token, "plan", text=body.text)
 
 
 @router.get("/{room_id}/workspace/assistant")

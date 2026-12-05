@@ -10,6 +10,9 @@ For a finished interview:
                  about the candidate's own work, checked against the record of that work; the kit judges
                  rate only the Talk answers (the questions every candidate gets). Measured competencies
                  blend tests and Defend 60/40; the others come from Defend alone
+  3c. read       with a Read stage, read judges rate Code reading from the answers about code the
+                 candidate read without AI, checked against that code and what a good answer covers
+                 (blended 50/50 with Defend when Defend asked about it too)
   4. scoring     median, confidence, weighted overall, must-have gates and the recommendation,
                  all in plain code (app/services/scoring.py)
   5. next round  competencies a person should probe further, with questions from the kit (or,
@@ -77,6 +80,13 @@ def answers_from(session: dict[str, Any] | None, turns: list[dict[str, Any]] | N
                             "kind": "follow_up" if h.get("kind") == "follow_up" else "question", "probe": h.get("probe"),
                             "competencies": [task_names.get(c, c) for c in probe.get("competencies") or []]})
                 continue
+            if h.get("stage") == "read":                   # about code they read without AI: rated by the read judges
+                names_ = task_names or _task_names(session)
+                out.append({"turn": turn, "question": h.get("question") or "", "answer": answer, "stage": "read",
+                            "kind": "follow_up" if h.get("kind") == "follow_up" else "question",
+                            "read_q": h.get("read_q"),
+                            "competencies": [names_.get(c, c) for c in READ_COMPETENCIES]})
+                continue
             asked = plan.get(h.get("qid")) or {}
             out.append({"turn": turn, "question": h.get("question") or "", "answer": answer,
                         "kind": h.get("kind") or "question", "qid": h.get("qid"), "kit_q": h.get("kit_q"),
@@ -94,12 +104,50 @@ def answers_from(session: dict[str, Any] | None, turns: list[dict[str, Any]] | N
     return out
 
 
+READ_COMPETENCIES = ("code_reading",)     # what the Read stage's answers are rated on
+
+
+def _task_id(session: dict[str, Any] | None) -> str | None:
+    return ((session or {}).get("fix") or {}).get("task_id") or ((session or {}).get("read") or {}).get("task_id")
+
+
 def _task_names(session: dict[str, Any] | None) -> dict[str, str]:
     from app.workspace import tasks
     try:
-        return {c["id"]: c.get("name") or c["id"] for c in tasks.manifest(session["fix"]["task_id"])["competencies"]}
+        return {c["id"]: c.get("name") or c["id"] for c in tasks.manifest(_task_id(session))["competencies"]}
     except Exception:
         return {}
+
+
+def work_stages(session: dict[str, Any] | None) -> list[str]:
+    """The coding stages the candidate reached (a stage skipped because it couldn't run doesn't count).
+    Empty when the session doesn't record its stages: the grading's own list is used then."""
+    return [s["type"] for s in ((session or {}).get("stages") or {}).get("stages") or []
+            if s["type"] in ("fix", "build") and s.get("started_at") and s.get("end_reason") != "not_available"]
+
+
+def read_inputs(session: dict[str, Any] | None, answers: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], str]:
+    """For an interview with a Read stage: the task competencies its answers are rated on (code reading), and
+    what the read judges check them against: each question asked, the points a good answer covers, and the
+    code the candidate read. Empty without Read answers."""
+    from app.workspace import tasks
+    r = (session or {}).get("read") or {}
+    asked = {a.get("read_q") for a in answers if a.get("stage") == "read"}
+    if not r.get("task_id") or not asked:
+        return [], ""
+    try:
+        m = tasks.manifest(r["task_id"])
+        questions = [q for q in tasks.read_questions(r["task_id"]) if q["id"] in asked]
+        code = tasks.workspace_files(r["task_id"], r.get("bugs") or [], require_validated=False)
+    except Exception:                                    # a task that's gone from the bank
+        return [], ""
+    comps = competencies_from({"competencies": [c for c in m["competencies"] if c["id"] in READ_COMPETENCIES]})
+    parts = [f"QUESTION {q['id']}: {q['text']}\nA good answer covers:\n" + "\n".join(f"- {x}" for x in q.get("looks_for") or [])
+             for q in questions]
+    for path in sorted({f for q in questions for f in q.get("files") or []}):
+        if path in code:
+            parts.append(f"FILE {path}\n```\n{code[path]}\n```")
+    return comps, "\n\n".join(parts)
 
 
 def defend_inputs(session: dict[str, Any] | None, answers: list[dict[str, Any]]
@@ -169,13 +217,26 @@ def coding_inputs(session: dict[str, Any] | None) -> tuple[dict[str, Any] | None
     except Exception:                                    # a task that's gone from the bank
         return grading, [], []
     probes: list[str] = []
+    feature = (grading or {}).get("feature")
+    if feature and feature.get("state") != "accepted":     # an unfinished feature first
+        probes += _feature_probes(fix["task_id"], feature["id"])
     for t in sorted((grading or {}).get("tickets") or [], key=lambda t: (t["state"] == "fixed", t["n"])):
         if t.get("status") != "not_reached":
             try:
                 probes += tasks.bug(fix["task_id"], t["bug"]).get("probes") or []
             except Exception:
                 pass
+    if feature and feature.get("state") == "accepted":
+        probes += _feature_probes(fix["task_id"], feature["id"])
     return grading, competencies, probes
+
+
+def _feature_probes(task_id: str, feature_id: str) -> list[str]:
+    from app.workspace import tasks
+    try:
+        return list(tasks.feature(task_id, feature_id).get("probes") or [])
+    except Exception:
+        return []
 
 
 def _fallback_summary(overall: dict[str, Any], decision: dict[str, Any], rated: int, total: int) -> str:
@@ -201,7 +262,7 @@ def _answer_notes(answers: list[dict[str, Any]], assessments: list[dict[str, Any
         rows.append({"question_number": a["turn"], "question": a["question"], "candidate_answer": a["answer"],
                      "kind": a.get("kind"), "kit_q": a.get("kit_q"), "evaluator_notes": notes, "evidence": ev,
                      "claims": tags.get("claims") or [], "flags": tags.get("flags") or [],
-                     "stage": a.get("stage") or "talk", "probe": a.get("probe")})
+                     "stage": a.get("stage") or "talk", "probe": a.get("probe"), "read_q": a.get("read_q")})
     return rows
 
 
@@ -249,7 +310,15 @@ async def _evaluate(*, role_title: str, rubric: dict[str, Any], session: dict[st
         kit_competencies = competencies_from({"competencies": DEFAULT_COMPETENCIES})
     grading, task_competencies, probes = coding_inputs(session)
     answers = answers_from(session, turns, kit)
-    talk = [a for a in answers if a.get("stage") != "defend"]          # the kit's questions, the same for everyone
+    talk = [a for a in answers if a.get("stage") not in ("defend", "read")]   # the kit's questions, the same for everyone
+    read_comps, read_record = read_inputs(session, answers)
+    read_answers = [a for a in answers if a.get("stage") == "read"] if read_comps else []
+    if read_comps and not task_competencies:             # Read ran, but no coding stage was graded
+        try:
+            from app.workspace import tasks
+            task_competencies = tasks.manifest(_task_id(session))["competencies"]
+        except Exception:
+            task_competencies = []
     defend_comps, record_text, asked, assistant = defend_inputs(session, answers) if task_competencies else ([], "", set(), "")
     defend_answers = [a for a in answers if a.get("stage") == "defend"] if defend_comps else []
     models = [m.strip() for m in (settings.JUDGE_MODELS or "").split(",") if m.strip()] or [GROQ_MODEL]
@@ -259,18 +328,25 @@ async def _evaluate(*, role_title: str, rubric: dict[str, Any], session: dict[st
     async def no_runs() -> list[dict[str, Any]]:
         return []
 
-    # The kit judges rate the Talk answers; the task judges, in parallel, the Defend answers.
+    # The kit judges rate the Talk answers; in parallel, the task judges the Defend answers and the read
+    # judges the Read answers.
     kit_jobs = asyncio.gather(*(judges.run_judge(m, role_title=role_title, competencies=kit_competencies, answers=talk)
                                 for m in models)) if talk else no_runs()
     task_jobs = asyncio.gather(*(judges.run_task_judge(m, role_title=role_title, competencies=defend_comps,
                                                        answers=defend_answers, record=record_text, assistant=assistant)
                                  for m in models)) if defend_answers else no_runs()
-    runs, task_runs = (list(r) for r in await asyncio.gather(kit_jobs, task_jobs))
+    read_jobs = asyncio.gather(*(judges.run_read_judge(m, role_title=role_title, competencies=read_comps,
+                                                       answers=read_answers, record=read_record)
+                                 for m in models)) if read_answers else no_runs()
+    runs, task_runs, read_runs = (list(r) for r in await asyncio.gather(kit_jobs, task_jobs, read_jobs))
     if talk and not any(r["status"] == "ok" for r in runs):
         raise RuntimeError("Every judge failed: " + "; ".join(r.get("error") or "unknown error" for r in runs))
     defended = (scoring.combine([c["id"] for c in defend_comps], task_runs)
                 if any(r["status"] == "ok" for r in task_runs) else None)
-    coding_rows, coding_results = (scoring.coding_part(grading, task_competencies, defended, asked)
+    read_rated = (scoring.combine([c["id"] for c in read_comps], read_runs)
+                  if any(r["status"] == "ok" for r in read_runs) else None)
+    coding_rows, coding_results = (scoring.coding_part(grading, task_competencies, defended, asked, read=read_rated,
+                                                       work_stages=work_stages(session) or None)
                                    if task_competencies else ([], {}))
     competencies = scoring.with_coding(kit_competencies, coding_rows)
     if not talk and not coding_rows:
@@ -285,6 +361,8 @@ async def _evaluate(*, role_title: str, rubric: dict[str, Any], session: dict[st
     review += scoring.defend_review(results, competencies)
     if defend_answers and defended is None:
         review.append("The answers about the coding work couldn't be rated: every judge failed. Read them before deciding.")
+    if read_answers and read_rated is None:
+        review.append("The answers about the code they read couldn't be rated: every judge failed. Read them before deciding.")
     follow_ups = next_round(results, competencies, kit, {a["qid"] for a in answers if a.get("qid")}, probes)
     rated = sum(1 for r in results.values() if r["rating"] is not None)
 
@@ -340,11 +418,15 @@ async def _evaluate(*, role_title: str, rubric: dict[str, Any], session: dict[st
                 "inputs_fingerprint": _fingerprint(answers, competencies, grading),
                 "coding": coding_report(grading) if coding_rows else None,
                 "defend": defend_report(session, defend_answers, task_runs) if defend_answers else None,
+                "read": read_report(session, read_answers, read_runs) if read_answers else None,
                 "rules": {"strong_hire_avg": scoring.STRONG_HIRE_AVG, "hire_avg": scoring.HIRE_AVG,
                           "reject_avg": scoring.REJECT_AVG, "must_have_bar": scoring.MUST_HAVE_BAR,
                           **({"coding_share": scoring.CODING_SHARE} if coding_rows else {}),
                           **({"measured_share": scoring.MEASURED_SHARE, "explanation_gap": scoring.EXPLANATION_GAP}
-                             if defended else {})},
+                             if defended else {}),
+                          **({"read_share": scoring.READ_SHARE} if read_rated and defended else {}),
+                          **({"strong_tests": scoring.STRONG_TESTS, "min_seeded": scoring.MIN_SEEDED}
+                             if (grading or {}).get("test_strength") else {})},
             },
         },
         "behavioral_metrics": {},           # delivery-style metrics (confidence, engagement) are no longer scored
@@ -371,6 +453,25 @@ def defend_report(session: dict[str, Any] | None, answers: list[dict[str, Any]],
             "probes": [{**p, "turns": answered.get(p.get("id"), [])}
                        for p in probe_planner.with_cites(d.get("probes") or [], d.get("record") or {})],
             "judges": [{k: r.get(k) for k in ("judge", "model", "status", "latency_ms", "dropped", "error")} for r in runs]}
+
+
+def read_report(session: dict[str, Any] | None, answers: list[dict[str, Any]], runs: list[dict[str, Any]]) -> dict[str, Any]:
+    """What the Read stage asked and how it was rated, for the report."""
+    from app.workspace import tasks
+    r = (session or {}).get("read") or {}
+    answered: dict[str, list[int]] = {}
+    for a in answers:
+        answered.setdefault(a.get("read_q"), []).append(a["turn"])
+    try:
+        known = {q["id"]: q for q in tasks.read_questions(r["task_id"])}
+    except Exception:
+        known = {}
+    return {"task_id": r.get("task_id"),
+            "questions": [{"id": qid, "text": (known.get(qid) or {}).get("text"),
+                           "looks_for": (known.get(qid) or {}).get("looks_for") or [],
+                           "files": (known.get(qid) or {}).get("files") or [], "turns": answered.get(qid, [])}
+                          for qid in r.get("questions") or [] if qid in answered],
+            "judges": [{k: x.get(k) for k in ("judge", "model", "status", "latency_ms", "dropped", "error")} for x in runs]}
 
 
 def coding_report(grading: dict[str, Any] | None) -> dict[str, Any]:

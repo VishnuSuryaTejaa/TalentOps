@@ -44,7 +44,7 @@ function Items({ flag, replayBase, t0, onShowAnswer }) {
       <ul className="mt-2 space-y-1">
         {flag.items.map((item, i) => (
           <li key={i} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-slate-700">
-            {flag.stage === 'fix' && item.at_ms != null && replayBase
+            {(flag.stage === 'fix' || flag.stage === 'build') && item.at_ms != null && replayBase
               ? <ReplayLink base={replayBase} moment={{ at: item.at_ms, ...(item.file ? { file: item.file } : {}) }} t0={t0} label={item.text} />
               : <span>{item.text}</span>}
             {item.turn != null && (

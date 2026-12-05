@@ -120,15 +120,22 @@ const MODE_RULE = {
 };
 
 /** The rules for AI, shown before consent. `rules`: the coding exercise's assistant ({mode, max_messages,
-    hypothesis_gate}), or null in a format without one. */
-export function AiRules({ rules, coding }) {
+    hypothesis_gate}, with the Build stage's own rules under `build` when a feature follows the tickets),
+    or null in a format without one. `reading`: the interview has a Read stage (no assistant there). */
+export function AiRules({ rules, coding, reading = false }) {
   const assistant = coding && rules && rules.mode !== 'off';
+  const build = coding && rules?.build;
   return (
     <div className="mt-3 border border-white/10 p-4">
       <p className="flex items-center gap-2 text-[13px] text-cream/85"><Sparkles size={14} className="text-signal-300 shrink-0" />Rules for AI</p>
       <ul className="mt-2.5 space-y-1.5 pl-4 list-disc marker:text-cream/25 text-[12.5px] leading-relaxed text-cream/55">
-        {assistant && <li>{MODE_RULE[rules.mode] || MODE_RULE.explain} You have {rules.max_messages} messages for the whole exercise.</li>}
+        {reading && <li>When you read the code with the interviewer, there’s no assistant: just tell them what you find.</li>}
+        {assistant && <li>{MODE_RULE[rules.mode] || MODE_RULE.explain} You have {rules.max_messages} messages {build ? 'for the bug tickets' : 'for the whole exercise'}.</li>}
         {assistant && rules.mode === 'pair' && rules.hypothesis_gate && <li>Before it suggests a change for a ticket, you write down what you think is wrong.</li>}
+        {build && build.mode !== 'off' && (
+          <li>For the feature after the tickets, it has {build.max_messages} messages of its own{build.mode === 'pair' && build.plan_gate ? ', and suggests changes once you’ve written a short plan' : ''}.</li>
+        )}
+        {build && build.mode === 'off' && assistant && <li>There’s no assistant for the feature after the tickets.</li>}
         {assistant && <li>The hiring team sees every message, and what you did with each suggestion.</li>}
         {coding && !assistant && <li>There’s no AI assistant in the coding exercise: the work is yours alone.</li>}
         <li>{coding ? 'Otherwise, answer on your own: no other AI tools' : 'Answer on your own: no AI tools'}, websites or help from anyone else during the interview.</li>
@@ -141,21 +148,24 @@ export function AiRules({ rules, coding }) {
 
 const TOUR_TIME = 'about a minute';
 
-function tourSteps(rules, defend) {
+function tourSteps(rules, defend, build) {
   const assistant = rules && rules.mode !== 'off';
+  const forFeature = build && rules?.build && rules.build.mode !== 'off'
+    ? ` For the feature it has ${rules.build.max_messages} messages of its own${rules.build.plan_gate ? ', once your plan is written' : ''}.` : '';
   return [
     { area: 'tickets', title: 'Tickets', text: 'Each ticket is a bug report about a small app. One is open at a time: the next opens when you fix it, or when its time runs out.' },
     { area: 'files', title: 'Files and the editor', text: 'Open any file from the list. The editor saves your changes by itself every few seconds, so there’s nothing to save.' },
     { area: 'run', title: 'Run tests', text: 'Runs the app’s tests on your latest code (⌘ or Ctrl + Enter) and lists what fails. Writing a test that shows the bug is a good idea.' },
     { area: 'submit', title: 'Submit fix', text: 'Checks the open ticket with tests you can’t see. When it passes, the next ticket opens. If it doesn’t, keep going and submit again.' },
-    assistant && { area: 'assistant', title: 'The AI assistant', text: `${MODE_RULE[rules.mode] || MODE_RULE.explain} You have ${rules.max_messages} messages.${rules.mode === 'pair' && rules.hypothesis_gate ? ' Before it suggests a change, you write down what you think is wrong.' : ''}` },
-    { area: 'timer', title: 'Time and full screen', text: `The exercise runs in full screen with its own timer, and each ticket has a time box. Finished early? Press I’m done.${defend ? ' Afterwards, the interviewer asks a few questions about your work.' : ''}` },
+    build && { area: 'feature', title: 'Then a feature', text: 'After the tickets comes a small feature, in the same code. Write a short plan first, then build it, add tests for it and press Submit feature. Good tests are part of the work.' },
+    assistant && { area: 'assistant', title: 'The AI assistant', text: `${MODE_RULE[rules.mode] || MODE_RULE.explain} You have ${rules.max_messages} messages.${rules.mode === 'pair' && rules.hypothesis_gate ? ' Before it suggests a change, you write down what you think is wrong.' : ''}${forFeature}` },
+    { area: 'timer', title: 'Time and full screen', text: `The exercise runs in full screen with its own timer, and each ticket has a time box${build ? '; the feature has a timer of its own' : ''}. Finished early? Press I’m done.${defend ? ' Afterwards, the interviewer asks a few questions about your work.' : ''}` },
   ].filter(Boolean);
 }
 
 /** A schematic of the coding workspace; `area` is lit, the rest dimmed. */
 function WorkspaceSketch({ area, assistant }) {
-  const lit = (a) => (a === area ? 'opacity-100 ring-2 ring-brand-500 ring-offset-2 ring-offset-ink' : 'opacity-35');
+  const lit = (a) => (a === area || (a === 'tickets' && area === 'feature') ? 'opacity-100 ring-2 ring-brand-500 ring-offset-2 ring-offset-ink' : 'opacity-35');
   const chip = 'inline-flex items-center gap-1 h-6 px-2 border border-white/15 font-mono text-[8.5px] uppercase tracking-[0.1em] text-cream/80 transition-opacity';
   return (
     <div className="border border-white/10 bg-ink-2/70 select-none" aria-hidden="true">
@@ -204,8 +214,8 @@ function WorkspaceSketch({ area, assistant }) {
 }
 
 /** The one-minute tour of the coding workspace, before the interview. onClose('done' | 'skipped'). */
-export function WorkspaceTour({ rules, defend, onClose }) {
-  const steps = tourSteps(rules, defend);
+export function WorkspaceTour({ rules, defend, build = false, onClose }) {
+  const steps = tourSteps(rules, defend, build);
   const [i, setI] = useState(0);
   const nextRef = useRef(null);
   const step = steps[i];

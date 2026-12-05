@@ -22,6 +22,8 @@ function clientFor(base, headers = {}) {
     tests: () => api(`${base}/tests`, { method: 'POST', headers }),
     submit: () => api(`${base}/submit`, { method: 'POST', headers }),
     done: () => api(`${base}/done`, { method: 'POST', headers }),
+    // The Build stage: the candidate's plan for the feature (every version is kept).
+    plan: (text) => api(`${base}/plan`, { method: 'POST', headers, body: { text } }),
     events: (batch, closing) => postEvents(`${base}/events`, headers, batch, closing),
     // The restricted AI assistant (app/workspace/assistant.py).
     assistant: () => api(`${base}/assistant`, { headers }),

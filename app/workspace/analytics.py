@@ -1,12 +1,12 @@
-"""How the candidate worked in the coding stage, from its log, in plain code (docs/INTERVIEW_V2_PLAN.md,
-§5.3 step 3): time per ticket, every test run and submission, how they tested, how they used the AI
-assistant, pastes and pauses.
+"""How the candidate worked in the coding stages (Fix, then Build), from their log, in plain code
+(docs/INTERVIEW_V2_PLAN.md, §5.3 step 3): time per ticket and on the feature, every test run and
+submission, how they tested, how they used the AI assistant, pastes and pauses.
 
 Facts only, never a rating: the report shows them beside the ratings. Each one carries the moment it
 happened (at_ms, on the replay's clock: milliseconds since the epoch on the server) so a reviewer can
 open the replay at that moment.
 
-  profile()   all of the above for one coding stage (None before the stage has started)
+  profile()   all of the above for the coding stages (None before the first has started)
 """
 from __future__ import annotations
 
@@ -21,7 +21,9 @@ LISTED = 20                      # at most this many runs, pastes or pauses are 
 MATCH_MS = 10_000                # a run and its replay event are at most this far apart
 # What counts as activity for pauses. Reading and scrolling aren't recorded, so a pause may be reading.
 ACTIVITY = {"edit", "reload", "open", "create", "delete", "paste", "tests", "submit",
-            "assistant", "hypothesis", "assistant_patch"}
+            "assistant", "hypothesis", "plan", "assistant_patch"}
+WORK_TYPES = ("fix", "build")
+_MODE_RANK = {"off": 0, "explain": 1}           # any other mode lets the assistant suggest changes
 _TEST_NAME = re.compile(r"^\s*(?:async\s+)?def\s+(test\w*)\s*\(", re.M)
 
 
@@ -53,6 +55,9 @@ def _runs(fix: dict[str, Any], events: list[dict[str, Any]]) -> list[dict[str, A
             if kind == "tests":
                 row.update(passed=r.get("passed"), failed=r.get("failed"), total=r.get("total"),
                            timed_out=bool(r.get("timed_out")), failing=list((e or {}).get("failing") or []))
+            elif r.get("feature") is not None:
+                row.update(feature=r.get("feature"), accepted=bool(r.get("accepted")), checks=r.get("checks"),
+                           of=r.get("of"), regressions=r.get("regressions") or 0, started=r.get("started", True))
             else:
                 row.update(ticket=r.get("ticket"), fixed=bool(r.get("fixed")), bug_fixed=r.get("bug_fixed"),
                            regressions=r.get("regressions") or 0, started=r.get("started", True))
@@ -80,6 +85,34 @@ def _tickets(fix: dict[str, Any], stage: dict[str, Any], runs: list[dict[str, An
                     "test_runs": len(inside), "first_run_ms": inside[0]["at_ms"] if inside else None,
                     "submits": len(submits), "fixed_ms": next((r["at_ms"] for r in submits if r["fixed"]), None)})
     return out
+
+
+def _feature(fix: dict[str, Any], flow: dict[str, Any], runs: list[dict[str, Any]], ended: int | None) -> dict[str, Any] | None:
+    """The Build stage's feature: how long it was open, when they first wrote a plan, their test runs and
+    submissions while it was open, and when it was accepted. None when they never got a feature."""
+    f = fix.get("feature")
+    if not f:
+        return None
+    item = next((it for s in flow.get("stages") or [] for it in s.get("items") or [] if it["id"] == f["item"]), {})
+    try:
+        title = tasks.feature_ticket(fix["task_id"], f["id"])["title"]
+    except Exception:                                   # a task that's gone from the bank
+        title = f["id"]
+    status = item.get("status") or "locked"
+    if status in ("locked", "not_reached"):
+        return {"n": f["n"], "title": title, "status": "not_reached"}
+    opened, closed = _ms(item.get("unlocked_at")), _ms(item.get("ended_at")) or ended
+    inside = [r for r in runs if r["kind"] == "tests" and opened is not None and r["at_ms"] is not None
+              and opened <= r["at_ms"] <= (closed or r["at_ms"])]
+    submits = [r for r in runs if r["kind"] == "submit" and r.get("feature") == f["n"]]
+    plans = f.get("plans") or []
+    first_plan = _ms(plans[0].get("at")) if plans else None
+    return {"n": f["n"], "title": title, "status": status, "accepted": status == "done", "opened_ms": opened,
+            "closed_ms": closed, "minutes": _minutes(closed - opened) if opened is not None and closed is not None else None,
+            "plans": len(plans), "first_plan_ms": first_plan,
+            "first_plan_min": _minutes(first_plan - opened) if first_plan is not None and opened is not None else None,
+            "test_runs": len(inside), "first_run_ms": inside[0]["at_ms"] if inside else None, "submits": len(submits),
+            "accepted_ms": next((r["at_ms"] for r in submits if r["accepted"]), None)}
 
 
 def _own_test_names(fix: dict[str, Any], snaps: list[dict[str, Any]]) -> dict[str, str]:
@@ -114,7 +147,8 @@ def _testing(fix: dict[str, Any], runs: list[dict[str, Any]], began: int | None)
     snaps = [r for r in runs if r["snapshot"] is not None]
     final = fix.get("final") or {}
     out: dict[str, Any] = {
-        "runs": len(tests), "submits": sum(1 for r in runs if r["kind"] == "submit"),
+        "runs": len(tests), "submits": sum(1 for r in runs if r["kind"] == "submit" and r.get("feature") is None),
+        "feature_submits": sum(1 for r in runs if r["kind"] == "submit" and r.get("feature") is not None),
         "first_run_ms": tests[0]["at_ms"] if tests else None,
         "first_run_min": _minutes(tests[0]["at_ms"] - began) if tests and began and tests[0]["at_ms"] else None,
         "before_changing": None, "reproduced": None, "final_tested": None,
@@ -155,7 +189,8 @@ def _added_lines(patch: str) -> list[str]:
 def _assistant(fix: dict[str, Any], stage: dict[str, Any], runs: list[dict[str, Any]], events: list[dict[str, Any]],
                exchanges: list[dict[str, Any]]) -> dict[str, Any]:
     st = fix.get("assistant") or {}
-    mode = (st.get("policy") or {}).get("mode") or stage.get("ai_policy") or "off"
+    modes = [p.get("mode") for p in [*(st.get("earlier") or []), st.get("policy") or {}] if p.get("mode")]
+    mode = max(modes or [stage.get("ai_policy") or "off"], key=lambda x: _MODE_RANK.get(x, 2))
     asked = {e.get("ref"): e["at_ms"] for e in events if e.get("type") == "assistant"}
     patches = [(ex, p) for ex in exchanges for p in ex.get("patches") or []]
     count = {s: sum(1 for _, p in patches if p.get("status") == s) for s in ("applied", "dismissed", "offered", "stale")}
@@ -179,6 +214,7 @@ def _assistant(fix: dict[str, Any], stage: dict[str, Any], runs: list[dict[str, 
         "applied_changes": applied, "applied_checked": sum(1 for a in applied if a["checked_ms"]),
         "lines": {"from_assistant": sum(1 for line in added if line in suggested), "added": len(added)} if added else None,
         "exchanges": [{"ref": ex.get("label"), "at_ms": asked.get(ex.get("label")) or _ms(ex.get("at")), "ticket": ex.get("ticket"),
+                       "stage": ex.get("stage") or "fix",
                        "message": " ".join(str(ex.get("message") or "").split())[:140]} for ex in exchanges][:LISTED],
     }
 
@@ -231,21 +267,25 @@ def _pauses(events: list[dict[str, Any]], began: int, ended: int) -> dict[str, A
 
 def profile(fix: dict[str, Any] | None, flow: dict[str, Any] | None, events: list[dict[str, Any]],
             exchanges: list[dict[str, Any]] | None = None, pastes: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
-    """How they worked in the coding stage. `events` is the replay's timeline (events.timeline()),
-    `exchanges` the assistant's log (assistant.exchanges()) and `pastes` the pastes with where their
-    text came from (app/rooms/integrity.py inserts())."""
+    """How they worked in the coding stages, from the start of the first to the end of the last they
+    reached. `events` is the replay's timeline (events.timeline()), `exchanges` the assistant's log
+    (assistant.exchanges()) and `pastes` the pastes with where their text came from (app/rooms/integrity.py
+    inserts())."""
     if not fix or not flow:
         return None
-    stage = next((s for s in flow.get("stages") or [] if s["type"] == "fix"), None)
-    began = _ms((stage or {}).get("started_at"))
-    if stage is None or began is None:
+    work = [s for s in flow.get("stages") or [] if s["type"] in WORK_TYPES and s.get("started_at")
+            and s.get("end_reason") != "not_available"]
+    began = _ms(work[0].get("started_at")) if work else None
+    if began is None:
         return None
+    stage = next((s for s in flow.get("stages") or [] if s["type"] == "fix"), None) or work[0]
     times = [e["at_ms"] for e in events]
-    ended = _ms(stage.get("ended_at")) or max([began, *times])
+    ended = _ms(work[-1].get("ended_at")) or max([began, *times])
     runs = _runs(fix, events)
     return {
-        "began_ms": began, "ended_ms": ended, "minutes": _minutes(ended - began),
+        "began_ms": began, "ended_ms": ended, "minutes": _minutes(ended - began), "stages": [s["type"] for s in work],
         "tickets": _tickets(fix, stage, runs, ended),
+        "feature": _feature(fix, flow, runs, ended),
         "runs": [{k: v for k, v in r.items() if k != "snapshot"} for r in runs][:LISTED * 2],
         "testing": _testing(fix, runs, began),
         "assistant": _assistant(fix, stage, runs, events, exchanges or []),

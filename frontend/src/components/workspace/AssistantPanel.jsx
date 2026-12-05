@@ -7,7 +7,9 @@ import { lineSpan } from './assistantFacts';
    The server checks every reply against the exercise's rules before it arrives, so replies come
    whole rather than streamed. A suggested change is applied by the workspace (onApply) into the
    editor, where the candidate can undo it like any edit. `client` is the workspace client;
-   `onResponse` takes every { result, view } the server returns, so the budget stays current. */
+   `onResponse` takes every { result, view } the server returns, so the budget stays current.
+   In the Build stage (summary.kind "feature") it has a budget of its own, and its suggested changes
+   wait for the candidate's plan, written in the workspace's feature card. */
 
 const MODE = {
   explain: { label: 'Explain', rule: 'Explains code, errors and test output. It doesn’t write code.' },
@@ -153,6 +155,7 @@ export default function AssistantPanel({ client, summary, disabled, getContext, 
   const mode = MODE[summary.mode] || MODE.explain;
   const left = summary.left ?? 0;
   const locked = summary.mode === 'pair' && !summary.changes_unlocked;
+  const building = summary.kind === 'feature';
 
   const send = async (e) => {
     e?.preventDefault();
@@ -179,13 +182,14 @@ export default function AssistantPanel({ client, summary, disabled, getContext, 
     <aside className={`min-h-0 flex flex-col bg-ink-2 border-l border-white/[0.07] ${className}`} aria-label="AI assistant">
       <div className="flex items-center gap-2 px-4 h-9 border-b border-white/[0.07] font-mono text-[9.5px] uppercase tracking-[0.14em] text-cream/45 shrink-0">
         <Sparkles size={11} className="text-signal-300" /> AI assistant · {mode.label}
-        <span className={`ml-auto normal-case tracking-normal font-sans text-[12px] tabular-nums ${left <= 3 ? 'text-amber-300' : 'text-cream/55'}`} title="Messages left in this exercise">
+        <span className={`ml-auto normal-case tracking-normal font-sans text-[12px] tabular-nums ${left <= 3 ? 'text-amber-300' : 'text-cream/55'}`} title={building ? 'Messages left for the feature' : 'Messages left in this exercise'}>
           {left} of {summary.max_messages} left
         </span>
         {onClose && <button type="button" onClick={onClose} aria-label="Hide the assistant" className="text-cream/40 hover:text-cream"><X size={13} /></button>}
       </div>
       <p className="px-4 py-2 text-[11.5px] leading-relaxed text-cream/45 border-b border-white/[0.05] shrink-0">
-        {mode.rule}{locked ? ' Suggested changes unlock once you write your hypothesis.' : ''}
+        {mode.rule}{locked ? (building ? ' Suggested changes unlock once you save your plan, on the left.'
+          : ' Suggested changes unlock once you write your hypothesis.') : ''}
       </p>
       <Hypothesis key={summary.ticket} summary={summary} client={client} onResponse={onResponse} disabled={disabled} />
 
@@ -193,17 +197,24 @@ export default function AssistantPanel({ client, summary, disabled, getContext, 
         {!exchanges.length && !sending && (
           <div className="text-[12px] leading-relaxed text-cream/40 space-y-2 pt-1">
             <p>Ask about what the code does, what a failing test means, or how a library works.</p>
-            <p>The assistant sees the ticket, the file list, your open file and selection, and your last test run. It doesn’t know where the bugs are, and it can be wrong.</p>
+            <p>{building
+              ? 'The assistant sees the feature’s ticket, your plan, the file list, your open file and selection, and your last test run. It can be wrong.'
+              : 'The assistant sees the ticket, the file list, your open file and selection, and your last test run. It doesn’t know where the bugs are, and it can be wrong.'}</p>
           </div>
         )}
-        {exchanges.map(ex => (
+        {exchanges.map((ex, i) => (
           <div key={ex.label}>
+            {ex.stage === 'build' && i > 0 && exchanges[i - 1].stage !== 'build' && (
+              <p className="mb-4 flex items-center gap-2 font-mono text-[9.5px] uppercase tracking-[0.12em] text-cream/35">
+                <span className="h-px flex-1 bg-white/[0.08]" /> The feature <span className="h-px flex-1 bg-white/[0.08]" />
+              </p>
+            )}
             <div className="flex justify-end">
               <p className="max-w-[90%] rounded-[10px] rounded-br-[3px] bg-brand-500/[0.14] border border-brand-400/20 px-3 py-2 text-[12.5px] leading-relaxed text-cream/90 whitespace-pre-wrap">{ex.message}</p>
             </div>
             <div className="mt-2 text-[12.5px] leading-relaxed text-cream/80 space-y-1">
               <p className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-cream/35 flex items-center gap-1.5">
-                <Sparkles size={10} /> {ex.label}{ex.withheld ? ' · held back until your hypothesis' : ''}
+                <Sparkles size={10} /> {ex.label}{ex.withheld ? (ex.stage === 'build' ? ' · held back until your plan' : ' · held back until your hypothesis') : ''}
               </p>
               <RichReply text={ex.reply || ''} />
               {(ex.patches || []).map((p, i) => (
