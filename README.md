@@ -44,12 +44,27 @@ An AI-assisted hiring platform: hiring managers request roles, recruiters publis
      - The candidate's `POST /api/rooms/{room}/session/start` sends `preflight` and `answer_mode` (`voice` or `typed`). `POST …/session/answer` sends `mode: "typed"` and the answer's `pastes` (sizes and sources only).
 5. **Interview**: first comes the **pre-flight check** in the lobby, which isn't timed:
    - the microphone, with a level meter, or the note that answers are typed;
-   - a test sound (a chime and a spoken line) that asks whether they heard it;
+   - a test sound (a chime and a spoken line, in the interviewer's own voice when the server has one) that asks whether they heard it;
    - the browser and the screens: voice support, a second screen, and for coding formats full screen and the window's width;
    - in coding formats, a one-minute tour of the workspace (tickets, editor, tests, submitting, the AI assistant, the timer), with the task's own files;
    - consent to recording, to the integrity checks (see [Integrity](#integrity)) and to this interview's rules for AI (the assistant's mode and message limit, and no other AI tools or help).
 
    What it found is sent with the start of the interview and shown to the hiring team. Then the candidate joins. The AI interviewer speaks each question; the candidate answers out loud. The browser detects the end of each answer and the audio is transcribed (Groq Whisper).
+
+   **Voice** (`frontend/src/components/InterviewRoom.jsx`, `app/services/speech_engine.py`):
+   - **The end of an answer:**
+     - A small speech model runs in the browser (Silero VAD, through `@ricky0123/vad-web`). It tells speech apart from a fan, typing or traffic, which loudness alone can't.
+     - An answer ends after a 2.2-second pause. While the candidate has said less than 2 seconds ("So…", "Let me think"), the pause allowed is 3.5 seconds.
+     - The model counts its own audio frames, so the timing holds when the tab is in the background, where browsers slow timers down.
+     - Until the model has loaded, or if it can't load or stops sending frames, loudness against the room's noise floor is used instead.
+   - **The interviewer's voice:**
+     - With a server voice (`TTS_PROVIDER`), each line is split into sentences of up to 200 characters, and very short ones are joined to the next. The turn names these parts.
+     - The browser asks `POST /api/rooms/{room}/speech` for each part while the one before plays, so the voice starts as soon as the first sentence is ready.
+     - The endpoint voices only this room's own lines (and the lobby's test line); anything else gets a 403. Parts are cached on both sides, so "Repeat" asks for nothing new.
+     - Wherever the server voice gives nothing (a 204, an error or a 10-second wait), the browser's voice speaks the rest of the line. `GET /api/speech/config` says whether there's a server voice (`server_tts`).
+     - On Vercel, `TTS_PROVIDER=browser`, so the browser speaks every line.
+   - **Live captions** come from the browser's own speech recognition, where there is one. If the browser refuses it, captions stay off for the rest of the interview.
+
    **Typed answers:** a candidate with the typed-answers accommodation types every answer (⌘ or Ctrl + Enter sends it). One whose microphone can't be used can choose to type in the lobby, and the hiring team sees why. Typed and spoken answers are rated the same way: the judges only see the words, and delivery and accent are never scored. The interviewer asks the kit's questions word for word, in order; the resume-based question is adapted to a project on the candidate's resume. After each answer it either asks one follow-up or moves on to the next kit question. It follows up when the answer stayed general, skipped something important or made a claim worth checking, up to the kit's limit per question. A follow-up that says the candidate mentioned something they never said (the model sometimes takes it from the code or the record it was shown) is dropped in code, and the interviewer moves on.
    While the interviewer decides, a second, smaller model tags the answer's evidence. It records which competencies the answer showed, using quotes that are checked against the transcript, plus claims worth verifying and gaps. Gaps include describing only the team's work, a hypothetical instead of real experience, or going off topic, and they get a follow-up. When time runs short, the remaining questions are reordered so that competencies with no evidence yet come first. A question whose skills were already covered well is still asked, but introduced as such. Each turn is one short HTTP request and the interview state is saved after every turn, so a refresh or dropped connection resumes where the candidate left off.
    **Observers:** a signed-in recruiter or hiring manager who opens the same link joins as an observer, never as the candidate. They watch the live transcript (and, in coding formats, the candidate's code as they write it), can end the interview, and can send notes to the interviewer ("go deeper on their caching work"). A pending note becomes the interviewer's next follow-up, phrased in its own words, and the candidate never sees it. Notes left before the interview starts are used after the first answer. Observers also see:
@@ -422,7 +437,7 @@ FastAPI (Python 3.12)                          ← Vercel service "backend" (Flu
    ├── Supabase Postgres (candidates, interviews, rooms, scorecards, events …)
    │     └── app_documents (staff accounts, hiring requests, jobs, applications, job boards)
    ├── Groq: gpt-oss-120b (LLM), whisper-large-v3-turbo (speech-to-text)
-   ├── Text-to-speech: browser voice on Vercel · macOS `say` locally · Groq Orpheus optional
+   ├── Text-to-speech, sentence by sentence: browser voice on Vercel · macOS `say` locally · Groq Orpheus optional
    └── SMTP (Gmail or any provider)
 ```
 
@@ -431,7 +446,7 @@ Nothing is kept in server memory between requests, so any serverless instance ca
 ## Tech stack
 
 - **Backend:** Python 3.12, FastAPI, Uvicorn, Pydantic, LangGraph, httpx, Supabase client
-- **AI:** Groq `openai/gpt-oss-120b` (chat), Groq `whisper-large-v3-turbo` (STT); text-to-speech from the browser's best natural voice (macOS `say` Premium voices when run on a Mac, Groq Orpheus optional)
+- **AI:** Groq `openai/gpt-oss-120b` (chat), Groq `whisper-large-v3-turbo` (STT); text-to-speech from the browser's best natural voice (macOS `say` Premium voices when run on a Mac, Groq Orpheus optional); Silero VAD in the browser (`@ricky0123/vad-web` with `onnxruntime-web`) to hear when a spoken answer ends
 - **Database:** Supabase (Postgres + pgvector); a JSON document table (`app_documents`) for accounts and hiring data
 - **Hosting:** Vercel (Services: Vite frontend + FastAPI backend in one project)
 - **Frontend:** React 19, Vite, Tailwind CSS v4, lucide-react icons; no UI framework
@@ -499,6 +514,8 @@ npm run dev                     # http://localhost:5173 (proxies /api to :8000)
 python -m pytest tests          # offline: no Supabase, Groq or email needed
 ```
 
+**The speech detector's files** (its model, its audio worklet and the onnxruntime WebAssembly, about 16 MB) aren't committed. The Vite dev server serves them from `node_modules` at `/vad/`, and `npm run build` writes them into `dist/vad/` (`frontend/vite.config.js`).
+
 The first time a JavaScript task runs on your machine, `npm ci` installs its locked packages into `data/workspaces/_bases/`, which needs the network once. Until then, the tests that need those packages are skipped.
 
 **Database:** run `db/schema.sql` on an empty Supabase project, then the files in `supabase/migrations/` in name order (the last one creates `app_documents`). Note that `db/schema.sql` drops existing TalentOps tables first.
@@ -530,7 +547,7 @@ Production uses `IS_PRODUCTION=true`, keeps its data in the `prod` namespace (lo
 | `GROQ_API_KEY` … `GROQ_API_KEY4` | LLM + speech-to-text; keys are rotated automatically if one fails |
 | `SMTP_SERVER`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL` | Outgoing email; without them emails are logged as "not sent" |
 | `ROOM_BASE_URL`, `PUBLIC_SITE_URL` | Public address used in interview links and job-board posts |
-| `TTS_PROVIDER`, `TTS_VOICE`, `TTS_RATE` | Interviewer voice: `browser` on Vercel, `system` (macOS) locally |
+| `TTS_PROVIDER`, `TTS_VOICE`, `TTS_RATE` | Interviewer voice: `browser` on Vercel (the browser speaks), `system` (macOS `say`) locally, or `groq`, `google` or `openai` with their keys. A server voice is spoken sentence by sentence, and the browser voice takes over wherever it fails |
 | `AUTH_SECRET`, `IS_PRODUCTION`, `DEV_SEED_PASSWORD` | Token signing secret; production mode; demo-account password |
 | `ASSESSOR_MODEL`, `JUDGE_MODELS`, `SUMMARY_MODEL` | Turn assessor model; the three judges (comma-separated, ideally from different model families); the report summary model |
 | `ASSISTANT_MODEL` | The coding stage's AI assistant |

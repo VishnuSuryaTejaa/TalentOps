@@ -192,13 +192,14 @@ def create_app() -> FastAPI:
 
     @app.get("/api/speech/config")
     async def speech_config() -> dict:
-        """Tell the interview room which STT path to use."""
-        from app.services.speech_engine import resolve_stt_provider
+        """Tell the interview room which STT path to use, and whether there's a server voice."""
+        from app.services.speech_engine import TTSService, resolve_stt_provider
         stt = resolve_stt_provider()
         return {
             "stt_provider": stt,
             "server_stt": stt in ("deepgram", "whisper"),
             "tts_provider": settings.TTS_PROVIDER,
+            "server_tts": TTSService(settings.TTS_PROVIDER).server_voice(),
         }
 
     @app.post("/api/speech/transcribe")

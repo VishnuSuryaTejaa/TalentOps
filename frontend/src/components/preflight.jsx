@@ -31,12 +31,15 @@ function playChime() {
   });
 }
 
+// The speaker check's line. The server voice speaks it for any room (SPEAKER_TEST_LINE in speech_engine.py).
+export const SPEAKER_TEST_LINE = 'This is how your interviewer will sound.';
+
 function sayTestLine() {
   return new Promise(resolve => {
     const synth = window.speechSynthesis;
     if (!synth) { resolve(); return; }
     synth.cancel();
-    const u = new SpeechSynthesisUtterance('This is how your interviewer will sound.');
+    const u = new SpeechSynthesisUtterance(SPEAKER_TEST_LINE);
     u.rate = 0.96;
     const guard = setTimeout(resolve, 6000);
     u.onend = () => { clearTimeout(guard); resolve(); };
@@ -55,12 +58,15 @@ function Row({ icon: Icon, tone = 'ok', children, note }) {
   );
 }
 
-/** Plays a chime and a spoken line, then asks whether they heard it. `state`: idle | playing | asked | heard | not_heard. */
-export function SpeakerCheck({ state, onChange }) {
+/** Plays a chime and a spoken line, then asks whether they heard it. `state`: idle | playing | asked | heard | not_heard.
+ *  `voice`: the interviewer's server voice, when there is one. Called in the click with the line, it returns
+ *  the function that speaks it, so the line is fetched during the chime. Without it, the browser voice. */
+export function SpeakerCheck({ state, onChange, voice }) {
   const play = async () => {
+    const say = voice ? voice(SPEAKER_TEST_LINE) : sayTestLine;
     onChange('playing');
     await playChime();
-    await sayTestLine();
+    await say();
     onChange('asked');
   };
   const button = 'h-8 px-3 border border-white/15 hover:border-cream/50 font-mono text-[10px] uppercase tracking-[0.12em] text-cream/75 hover:text-cream transition-colors disabled:opacity-40';

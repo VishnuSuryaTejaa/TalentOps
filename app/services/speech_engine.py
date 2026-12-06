@@ -8,12 +8,18 @@ STT providers (resolved automatically, in order):
   STT_PROVIDER=system/auto picks the first one that is configured.
 
 TTS providers (each falls back to the next on failure):
-  "groq"   — Groq Orpheus (needs terms accepted in the Groq console)
-  "google" — Google Cloud TTS (needs GOOGLE_TTS_API_KEY)
-  "openai" — OpenAI tts-1 (needs OPENAI_API_KEY)
-  "system" — macOS `say` when the server runs on a Mac
+  "groq"    — Groq Orpheus (needs terms accepted in the Groq console)
+  "google"  — Google Cloud TTS (needs GOOGLE_TTS_API_KEY)
+  "openai"  — OpenAI tts-1 (needs OPENAI_API_KEY)
+  "system"  — macOS `say` when the server runs on a Mac
+  "browser" — no server voice
   If every provider returns nothing, the client speaks the text with the
   browser's speechSynthesis API.
+
+The interview room speaks sentence by sentence (docs/INTERVIEW_V2_PLAN.md C5): a turn names the parts of
+the interviewer's line (split_for_speech), and the browser asks for each part's audio while the one before
+plays (POST /api/rooms/{room_id}/speech), so the first words start before the last are synthesized. A part
+the server can't voice is spoken by the browser, with the rest of the line.
 """
 from __future__ import annotations
 
@@ -22,6 +28,7 @@ import base64
 import html
 import logging
 import re
+from collections import OrderedDict
 from typing import Any
 
 logger = logging.getLogger("talentops.speech_engine")
@@ -130,6 +137,45 @@ def prepare_spoken_text(text: str) -> str:
         if i < len(sentences) - 1:
             parts.append("[[slnc 220]]" if sentence.endswith((".", "!")) else "[[slnc 160]]")
     return re.sub(r"\[\[slnc \d+\]\] (\[\[slnc \d+\]\])", r"\1", " ".join(parts))
+
+
+SPEECH_PART_MAX = 200        # characters per part: Groq's advice for Orpheus, and short enough to start quickly
+_SHORT_PART = 40             # a part shorter than this ("Thanks.", "Okay.") is joined to the next one
+SPEAKER_TEST_LINE = "This is how your interviewer will sound."     # the lobby's speaker check (preflight.jsx)
+
+
+def split_for_speech(text: str, limit: int = SPEECH_PART_MAX) -> list[str]:
+    """The interviewer's line in the parts the browser asks the server voice for, one request each.
+
+    Sentences, with a short one joined to the next (fewer requests, no clipped one-word clips) and a long
+    one split at a comma or semicolon (else at a space), so no part is longer than `limit`. The room's
+    speech endpoint voices only parts of the room's own lines, split by this same function.
+    """
+    clean = re.sub(r"\s+", " ", _clean_for_speech(text)).strip()
+    pieces: list[str] = []
+    for sentence in re.split(r"(?<=[.?!])\s+", clean) if clean else []:
+        while len(sentence) > limit:
+            cut = max(sentence.rfind(", ", 0, limit), sentence.rfind("; ", 0, limit))
+            cut = cut + 1 if cut > limit // 3 else sentence.rfind(" ", 0, limit)
+            if cut <= 0:
+                cut = limit
+            pieces.append(sentence[:cut].strip())
+            sentence = sentence[cut:].strip()
+        if sentence:
+            pieces.append(sentence)
+    parts: list[str] = []
+    for piece in pieces:
+        if parts and len(parts[-1]) < _SHORT_PART and len(parts[-1]) + 1 + len(piece) <= limit:
+            parts[-1] = f"{parts[-1]} {piece}"
+        else:
+            parts.append(piece)
+    return parts
+
+
+# Voiced parts, newest last, by (provider, text): "Repeat", the closing heard again and lines every
+# interview shares ("Okay, one last question.") cost nothing the second time. Bounded by size.
+_PART_CACHE: OrderedDict[tuple[str, str], tuple[bytes, str]] = OrderedDict()
+_PART_CACHE_BYTES = 24_000_000
 
 
 def resolve_stt_provider() -> str:
@@ -259,6 +305,29 @@ class TTSService:
     def __init__(self, provider: str = "system"):
         self.provider = (provider or "system").lower()
 
+    def server_voice(self) -> bool:
+        """Whether this provider can speak here at all; if not, the browser voice is used without asking.
+
+        macOS `say`, every chain's last step, counts only where the server runs on a Mac; Groq counts while
+        one of its keys hasn't just been refused (the terms not accepted, a restricted organization).
+        """
+        import shutil
+        import time
+        if self.provider in ("browser", "none", "off"):
+            return False
+        if shutil.which("say"):
+            return True
+        from app.config import get_settings
+        settings = get_settings()
+        if self.provider == "groq":
+            now = time.time()
+            return any(_BAD_KEY_UNTIL.get("tts:" + key, 0) <= now for key in settings.groq_api_keys)
+        if self.provider == "google":
+            return bool(settings.GOOGLE_TTS_API_KEY or settings.GOOGLE_CLOUD_API_KEY)
+        if self.provider == "openai":
+            return bool(getattr(settings, "OPENAI_API_KEY", ""))
+        return False
+
     async def synthesize_speech(self, text: str) -> bytes:
         if not text:
             return b""
@@ -376,17 +445,20 @@ class TTSService:
         audio = await self.synthesize_speech(text)
         return base64.b64encode(audio).decode("ascii") if audio else None
 
-    async def synthesize_payload(self, text: str) -> dict[str, str]:
-        """Return {'audio_b64', 'audio_mime'} or {} when the browser should speak instead."""
+    async def synthesize_part(self, text: str) -> tuple[bytes, str] | None:
+        """One part of an interviewer line (split_for_speech) as (audio, mime), or None: the browser speaks it."""
+        key = (self.provider, text)
+        if key in _PART_CACHE:
+            _PART_CACHE.move_to_end(key)
+            return _PART_CACHE[key]
         audio = await self.synthesize_speech(text)
         if not audio:
-            return {}
-        if len(audio) > 3_000_000:
-            # Keep responses well under serverless body limits; the browser voice takes over.
-            logger.info("[tts] audio too large (%d bytes) — using the browser voice", len(audio))
-            return {}
-        return {"audio_b64": base64.b64encode(audio).decode("ascii"), "audio_mime": detect_audio_mime(audio)}
-
+            return None
+        item = (audio, detect_audio_mime(audio))
+        _PART_CACHE[key] = item
+        while _PART_CACHE and sum(len(a) for a, _ in _PART_CACHE.values()) > _PART_CACHE_BYTES:
+            _PART_CACHE.popitem(last=False)
+        return item
 
 def handle_barge_in(session_id: str) -> dict[str, Any]:
     """Handle candidate interruption (barge-in) during agent speech playback."""

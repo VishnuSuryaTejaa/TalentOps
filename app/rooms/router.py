@@ -8,6 +8,8 @@ Candidate (no account — the unguessable room id is the capability):
   POST /api/rooms/{room_id}/session/end       end early → closing line
   POST /api/rooms/{room_id}/session/evaluate  score the finished interview (idempotent)
   POST /api/rooms/{room_id}/session/continue  after the coding stage: the next prompt
+  POST /api/rooms/{room_id}/speech            {text} → one part of the interviewer's line in the server voice
+                                              (audio), or 204: the browser speaks it
   POST /api/rooms/{room_id}/integrity/events  the interview page's integrity events, in batches (app/rooms/integrity.py)
   GET|PUT|DELETE /api/rooms/{room_id}/workspace[/files|/file]   the coding workspace (X-Workspace-Token)
   POST /api/rooms/{room_id}/workspace/tests|submit|done          run tests, check a ticket, end the stage
@@ -30,7 +32,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from app.auth import require_roles
@@ -262,6 +264,24 @@ async def session_continue(room_id: str) -> dict[str, Any]:
         return await interview_engine.continue_after_fix(room_id)
     except interview_engine.SessionError as exc:
         raise _http(exc)
+
+
+class SpeechIn(BaseModel):
+    text: str = Field(..., min_length=1, max_length=600)
+
+
+@router.post("/{room_id}/speech")
+async def room_speech(room_id: str, body: SpeechIn) -> Response:
+    """One part of the interviewer's line (the turn's speech.parts) in the server voice, or 204 when the
+    browser should speak it. The browser asks for each part while the one before plays."""
+    try:
+        audio = await interview_engine.speech_audio(room_id, body.text)
+    except interview_engine.SessionError as exc:
+        raise _http(exc)
+    if not audio:
+        return Response(status_code=204)
+    content, mime = audio
+    return Response(content=content, media_type=mime, headers={"Cache-Control": "no-store"})
 
 
 # ── staff observers ──────────────────────────────────────────────────────────

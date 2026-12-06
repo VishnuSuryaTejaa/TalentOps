@@ -188,15 +188,34 @@ async def _save(row: dict[str, Any], meta: dict[str, Any], **columns: Any) -> No
     await db.update("interview_rooms", {"room_id": row["room_id"]}, patch)
 
 
-async def _speech(text: str) -> dict[str, str]:
-    """Server text-to-speech when available; {} means the browser speaks the text itself."""
+async def _speech(text: str) -> dict[str, Any]:
+    """How the room speaks a line: {"speech": {"parts": [...]}} when there's a server voice, or {} when the
+    browser speaks the text itself. The browser asks for each part's audio (speech_audio) while the one
+    before plays, so a turn no longer waits for its audio."""
     from app.config import settings
-    from app.services.speech_engine import TTSService
+    from app.services.speech_engine import TTSService, split_for_speech
     try:
-        return await TTSService(settings.TTS_PROVIDER).synthesize_payload(text)
+        parts = split_for_speech(text) if TTSService(settings.TTS_PROVIDER).server_voice() else []
     except Exception as exc:  # never fail a turn because of audio
-        logger.warning("TTS failed: %s", exc)
-        return {}
+        logger.warning("TTS unavailable: %s", exc)
+        parts = []
+    return {"speech": {"parts": parts}} if parts else {}
+
+
+async def speech_audio(room_id: str, text: str) -> tuple[bytes, str] | None:
+    """One part of something the interviewer says in this room, in the server voice: (audio, mime), or None
+    when the browser should speak it. Only parts of the room's own lines are voiced (the line being asked,
+    the transcript's, including the goodbye, and the lobby's speaker check), so the endpoint can't be used
+    to voice anything else."""
+    from app.config import settings
+    from app.services.speech_engine import SPEAKER_TEST_LINE, TTSService, split_for_speech
+    session = ((await _load_row(room_id)).get("metadata") or {}).get("session") or {}
+    lines = [SPEAKER_TEST_LINE, session.get("current_text") or ""]
+    lines += [t.get("text") or "" for t in session.get("transcript") or [] if t.get("speaker") == "interviewer"]
+    if not any(text in split_for_speech(line) for line in lines if line):
+        raise SessionError(403, "That isn't something the interviewer says in this interview.", "not_interviewer_text")
+    tts = TTSService(settings.TTS_PROVIDER)
+    return await tts.synthesize_part(text) if tts.server_voice() else None
 
 
 async def _append_transcript(interview_id: str, speaker: str, text: str, turn: int) -> None:
@@ -1128,7 +1147,7 @@ def _with_prefix(question: str, prefix: str) -> str:
     return prefix + question
 
 
-def _active_payload(session: dict[str, Any], audio: dict[str, str], resumed: bool = False) -> dict[str, Any]:
+def _active_payload(session: dict[str, Any], speech: dict[str, Any], resumed: bool = False) -> dict[str, Any]:
     turn = int(session.get("turn") or 1)
     plan = session.get("plan") or []
     flow, now = session.get("stages"), _now()
@@ -1150,7 +1169,7 @@ def _active_payload(session: dict[str, Any], audio: dict[str, str], resumed: boo
         "status": "active",
         "resumed": resumed,
         "turn": turn,
-        "question": {"text": session.get("current_text", ""), **audio},
+        "question": {"text": session.get("current_text", ""), **speech},
         "transcript": session.get("transcript") or [],
         "progress": progress,
         "remaining_seconds": _remaining(session),

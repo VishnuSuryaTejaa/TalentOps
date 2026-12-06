@@ -18,10 +18,11 @@ import { MIN_CODING_WIDTH, browserName, useDeviceChecks } from './preflightCheck
  * candidate's choice when their microphone can't be used (app/rooms/accommodations.py). Text pasted
  * into a typed answer is noted with the answer, for the integrity monitor (sizes only, never the text).
  *
- * Live loop: the interviewer's question is spoken (server TTS audio, or the
- * browser voice as fallback) → the mic listens → when the candidate pauses
- * for SILENCE_MS the answer is recorded, transcribed (server Whisper/Deepgram,
- * or browser speech recognition as fallback) and sent → next question.
+ * Live loop: the interviewer's question is spoken (the server voice sentence by
+ * sentence, or the browser voice as fallback) → the mic listens → when the candidate pauses
+ * (SILENCE_MS, told by the speech model or by loudness) the answer is recorded,
+ * transcribed (server Whisper/Deepgram, or browser speech recognition as
+ * fallback) and sent → next question.
  *
  * Transport: one short HTTP request per turn (session/start, session/answer,
  * session/end, session/evaluate). The server keeps the interview state, so a
@@ -31,17 +32,39 @@ import { MIN_CODING_WIDTH, browserName, useDeviceChecks } from './preflightCheck
 const API_BASE = import.meta.env.VITE_API_BASE ?? '';
 
 const SILENCE_MS = 2200;          // pause that ends an answer
+const SHORT_ANSWER_MS = 2000;     // …while there's been less speech than this ("So…", "Let me think"),
+const SHORT_SILENCE_MS = 3500;    // a longer pause is allowed
 const MIN_SPEECH_MS = 350;        // ignore coughs / clicks
 const MAX_ANSWER_MS = 3 * 60 * 1000;
 const NUDGE_AFTER_MS = 4 * 60 * 1000;     // no speech for this long → "are you still there?"
 const GIVE_UP_AFTER_MS = 5 * 60 * 1000;   // …and then the interview ends
 const POLL_MS = 20000;                    // notice if HR ends the interview
 
+// The speech detector (docs/INTERVIEW_V2_PLAN.md C5): Silero VAD, a small speech model run in the browser,
+// tells speech from a fan, typing or traffic far better than loudness does. It loads in voice mode once
+// the microphone works; until it's ready, or if it can't load, answers end on loudness. Its model, audio
+// worklet and WebAssembly are served from /vad/ (vite.config.js). Each 32 ms frame gets a speech
+// probability: speech starts above SPEECH_ON and lasts until it drops below SPEECH_OFF (the library's
+// own thresholds for this model).
+const VAD_BASE = '/vad/';
+const VAD_FRAME_MS = 32;                  // 512 samples at 16 kHz
+const SPEECH_ON = 0.3;
+const SPEECH_OFF = 0.25;
+const VAD_STALE_MS = 1500;                // no frames for this long → loudness for the rest of that answer
+// Browser speech recognition errors that mean it won't work at all here (no live captions, then).
+const CAPTIONS_REFUSED = ['not-allowed', 'service-not-allowed', 'audio-capture', 'language-not-supported'];
+
+// The interviewer's server voice comes sentence by sentence (POST /api/rooms/{room}/speech, one part each).
+const PART_TIMEOUT_MS = 10000;            // a part that takes longer is spoken by the browser, with the rest
+const PART_CACHE_SIZE = 24;               // parts kept for "Repeat"
+
 const STAGE = { LOADING: 'loading', LOBBY: 'lobby', CONNECTING: 'connecting', LIVE: 'live', ENDED: 'ended', BLOCKED: 'blocked' };
 // Sent with the lobby's consent: the recording and the integrity checks the lobby lists (the consent
 // agent reads it as a yes; tests/test_integrity.py checks that it still does).
 const CONSENT_TEXT = 'Yes, I consent to the recorded interview, to the integrity checks described and to the rules for AI.';
 const norm = (t) => (t || '').replace(/\s+/g, ' ').trim().toLowerCase();
+// Played in a click so the audio element may play later (browser autoplay rules).
+const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
 
 function pickRecorderMime() {
   if (typeof MediaRecorder === 'undefined') return null;
@@ -102,10 +125,14 @@ export default function InterviewRoom({ roomId }) {
   const analyserRef = useRef(null);
   const meterRafRef = useRef(null);
   const audioElRef = useRef(null);
+  const speakTokenRef = useRef(0);           // bumped to stop the line being spoken
+  const partCacheRef = useRef(new Map());    // server-voice parts: text → Promise<Blob | null>
   const recorderRef = useRef(null);
   const recognitionRef = useRef(null);
+  const captionsOffRef = useRef(false);     // the browser refused speech recognition: no live captions
   const listenTokenRef = useRef(0);
   const vadTimerRef = useRef(null);
+  const sileroRef = useRef(null);       // the speech detector: {status: loading | ready | failed, vad, speaking, at, want, chain}
   const submitRef = useRef(null);       // finishes the current answer early
   const awaitingRef = useRef(false);
   const mutedRef = useRef(false);
@@ -114,7 +141,7 @@ export default function InterviewRoom({ roomId }) {
   const speechCfgRef = useRef(speechCfg);
   const transcriptEndRef = useRef(null);
   const turnRef = useRef(1);                 // the question number the server is waiting on
-  const lastQuestionRef = useRef(null);      // {text, audio_b64?, audio_mime?} for "Repeat"
+  const lastQuestionRef = useRef(null);      // {text, speech?: {parts}} for "Repeat"
   const busyRef = useRef(false);             // an answer is being sent
   const applyStateRef = useRef(null);
   const endForRef = useRef(null);
@@ -203,6 +230,54 @@ export default function InterviewRoom({ roomId }) {
     loop();
   }, [readLevel]);
 
+  /** Loads the speech detector on the room's own microphone stream and audio context (once). */
+  const loadSilero = useCallback(() => {
+    if (sileroRef.current || !streamRef.current || !audioCtxRef.current) return;
+    const s = { status: 'loading', vad: null, speaking: false, speechMs: 0, voiceAt: 0, at: 0, want: false, chain: Promise.resolve() };
+    sileroRef.current = s;
+    // Just the live detector: the package's index also pulls in the full onnxruntime (six times the size).
+    import('@ricky0123/vad-web/dist/real-time-vad.js')
+      .then(({ MicVAD }) => MicVAD.new({
+        model: 'v5',
+        baseAssetPath: VAD_BASE,
+        onnxWASMBasePath: VAD_BASE,
+        ortConfig: (ort) => { ort.env.logLevel = 'error'; ort.env.wasm.numThreads = 1; },
+        audioContext: audioCtxRef.current,
+        getStream: async () => streamRef.current,
+        pauseStream: async () => {},                  // the room keeps its microphone: pausing only stops listening
+        resumeStream: async () => streamRef.current,
+        startOnLoad: false,
+        onFrameProcessed: ({ isSpeech }) => {
+          s.at = performance.now();
+          s.speaking = isSpeech >= (s.speaking ? SPEECH_OFF : SPEECH_ON);
+          if (s.speaking) { s.speechMs += VAD_FRAME_MS; s.voiceAt = s.at; }
+        },
+      }))
+      .then((vad) => {
+        if (sileroRef.current !== s) { vad.destroy().catch(() => {}); return; }
+        s.vad = vad;
+        s.status = 'ready';
+      })
+      .catch((err) => {
+        console.warn('The speech detector could not load; answers end on loudness instead.', err);
+        s.status = 'failed';
+      });
+  }, []);
+
+  /** Starts or pauses the speech detector. Calls run one after another, each applying the latest wish. */
+  const runSilero = useCallback((on) => {
+    const s = sileroRef.current;
+    if (!s) return;
+    s.want = on;
+    if (s.status !== 'ready') return;
+    s.chain = s.chain
+      .then(() => (s.want ? s.vad.start() : s.vad.pause()))
+      .catch((err) => {
+        console.warn('The speech detector stopped working; answers end on loudness instead.', err);
+        s.status = 'failed';
+      });
+  }, []);
+
   const requestMic = useCallback(async () => {
     setMicState('requesting');
     try {
@@ -220,14 +295,17 @@ export default function InterviewRoom({ roomId }) {
       analyserRef.current = analyser;
       setMicState('ready');
       startMeter();
+      if (answerModeRef.current === 'voice') loadSilero();
     } catch (err) {
       console.warn('Microphone access failed:', err);
       setMicState('denied');
     }
-  }, [startMeter]);
+  }, [loadSilero, startMeter]);
 
   useEffect(() => () => {
     cancelAnimationFrame(meterRafRef.current);
+    sileroRef.current?.vad?.destroy().catch(() => {});
+    sileroRef.current = null;
     streamRef.current?.getTracks().forEach(t => t.stop());
     audioCtxRef.current?.close().catch(() => {});
     window.speechSynthesis?.cancel();
@@ -259,21 +337,70 @@ export default function InterviewRoom({ roomId }) {
     });
   }), []);
 
-  const playInterviewer = useCallback((turn) => new Promise(resolve => {
+  /** One part of the interviewer's line in the server voice: a Blob, or null (the browser speaks it). Kept
+   *  for "Repeat"; a part that failed is asked for again next time. */
+  const fetchPart = useCallback((text) => {
+    const cache = partCacheRef.current;
+    if (cache.has(text)) return cache.get(text);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), PART_TIMEOUT_MS);
+    const part = fetch(`${API_BASE}/api/rooms/${roomId}/speech`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }), signal: ctrl.signal,
+    })
+      .then(res => (res.status === 200 ? res.blob() : null))
+      .then(blob => (blob?.size ? blob : null))
+      .catch(() => null)
+      .finally(() => clearTimeout(timer));
+    cache.set(text, part);
+    part.then(blob => { if (!blob) cache.delete(text); });
+    if (cache.size > PART_CACHE_SIZE) cache.delete(cache.keys().next().value);
+    return part;
+  }, [roomId]);
+
+  /** Plays one clip on the room's audio element: true when it played to the end (or was stopped). */
+  const playBlob = useCallback((blob) => new Promise(resolve => {
     const el = audioElRef.current;
-    if (turn.audio_b64 && el) {
-      let settled = false;
-      const done = () => { if (!settled) { settled = true; resolve(); } };
-      el.onended = done;
-      el.onerror = () => { if (!settled) { settled = true; speakWithBrowser(turn.text).then(resolve); } };
-      el.src = `data:${turn.audio_mime || 'audio/wav'};base64,${turn.audio_b64}`;
-      el.play().catch(() => { if (!settled) { settled = true; speakWithBrowser(turn.text).then(resolve); } });
-    } else {
-      speakWithBrowser(turn.text).then(resolve);
+    if (!el) { resolve(false); return; }
+    const url = URL.createObjectURL(blob);
+    let settled = false;
+    const done = (ok) => { if (!settled) { settled = true; URL.revokeObjectURL(url); resolve(ok); } };
+    el.onended = () => done(true);
+    el.onerror = () => done(false);
+    el.src = url;
+    el.play().catch(() => done(false));
+  }), []);
+
+  /** Speaks the interviewer's line: with the server voice part by part when the turn names its parts (the
+   *  next part fetched while one plays), else with the browser voice. A part the server voice can't give
+   *  is spoken by the browser, with the rest of the line. Resolves when it's done or stopped. */
+  const playInterviewer = useCallback(async (turn) => {
+    const token = ++speakTokenRef.current;
+    const parts = turn?.speech?.parts;
+    if (!parts?.length) { await speakWithBrowser(turn?.text); return; }
+    let next = fetchPart(parts[0]);
+    for (let i = 0; i < parts.length; i++) {
+      const blob = await next;
+      if (speakTokenRef.current !== token) return;
+      if (i + 1 < parts.length && blob) next = fetchPart(parts[i + 1]);
+      if (!blob || !(await playBlob(blob))) {
+        if (speakTokenRef.current === token) await speakWithBrowser(parts.slice(i).join(' '));
+        return;
+      }
+      if (speakTokenRef.current !== token) return;
     }
-  }), [speakWithBrowser]);
+  }, [fetchPart, playBlob, speakWithBrowser]);
+
+  // The lobby's speaker check in the interviewer's server voice. Called in the click (which lets the audio
+  // element play later), it starts fetching the line, and returns what speaks it after the chime.
+  const testVoice = useCallback((text) => {
+    const el = audioElRef.current;
+    if (el) { el.src = SILENT_WAV; el.play().catch(() => {}); }
+    fetchPart(text);
+    return () => playInterviewer({ text, speech: { parts: [text] } });
+  }, [fetchPart, playInterviewer]);
 
   const stopSpeaking = useCallback(() => {
+    speakTokenRef.current += 1;
     window.speechSynthesis?.cancel();
     const el = audioElRef.current;
     if (el) { el.pause(); el.onended?.(); }
@@ -283,6 +410,7 @@ export default function InterviewRoom({ roomId }) {
   const stopListening = useCallback(() => {
     listenTokenRef.current += 1;
     clearInterval(vadTimerRef.current);
+    runSilero(false);
     submitRef.current = null;
     if (recorderRef.current && recorderRef.current.state !== 'inactive') {
       recorderRef.current.onstop = null;
@@ -294,7 +422,7 @@ export default function InterviewRoom({ roomId }) {
       try { recognitionRef.current.abort(); } catch { /* ignore */ }
       recognitionRef.current = null;
     }
-  }, []);
+  }, [runSilero]);
 
   /** POST to the interview session API, retrying network errors and server hiccups. */
   const roomPost = useCallback(async (action, body = {}, { retries = 3 } = {}) => {
@@ -358,7 +486,7 @@ export default function InterviewRoom({ roomId }) {
     // Browser recognition: live captions (and the transcript itself when there is no server STT)
     let browserText = '';
     let lastResultAt = 0;
-    if (SpeechRecognitionCtor) {
+    if (SpeechRecognitionCtor && !captionsOffRef.current) {
       try {
         const rec = new SpeechRecognitionCtor();
         rec.continuous = true;
@@ -372,13 +500,27 @@ export default function InterviewRoom({ roomId }) {
             if (r.isFinal) finalText += `${r[0].transcript} `; else interim += r[0].transcript;
           }
           browserText = finalText.trim();
-          lastResultAt = Date.now();
+          lastResultAt = performance.now();
           if (listenTokenRef.current === token) setLiveCaption(`${finalText}${interim}`.trim());
         };
-        rec.onerror = (e) => { if (e.error === 'not-allowed') console.warn('Speech recognition blocked'); };
-        rec.onend = () => { if (listenTokenRef.current === token) { try { rec.start(); } catch { /* ignore */ } } };
-        rec.start();
+        // Refused (no permission, no speech service): no captions for the rest of the interview. Otherwise it
+        // restarts when it stops, at most once a second: a recognizer that fails at once would otherwise spin.
+        let recStartedAt = 0;
+        const begin = () => {
+          if (listenTokenRef.current !== token || recognitionRef.current !== rec || captionsOffRef.current) return;
+          recStartedAt = performance.now();
+          try { rec.start(); } catch { /* already started */ }
+        };
+        rec.onerror = (e) => {
+          if (!CAPTIONS_REFUSED.includes(e.error)) return;
+          captionsOffRef.current = true;
+          console.warn(`Browser speech recognition is unavailable (${e.error}), so there are no live captions.`);
+        };
+        rec.onend = () => {
+          if (listenTokenRef.current === token) setTimeout(begin, Math.max(0, recStartedAt + 1000 - performance.now()));
+        };
         recognitionRef.current = rec;
+        begin();
       } catch (e) { console.warn('SpeechRecognition unavailable:', e); }
     }
 
@@ -397,10 +539,17 @@ export default function InterviewRoom({ roomId }) {
       }
     }
 
-    // Voice-activity detection: the answer ends after SILENCE_MS of quiet
-    const startedAt = Date.now();
+    // Voice-activity detection: the answer ends after a pause (SILENCE_MS, longer while it has barely begun).
+    // Speech is told by the speech model once it's loaded (it counts its own frames, so the count holds even
+    // when a background tab slows the timer down), or else by loudness against the room's noise floor.
+    const startedAt = performance.now();
+    const model = sileroRef.current?.status === 'ready' ? sileroRef.current : null;
+    let detector = model ? 'model' : 'loudness';
+    if (model) { Object.assign(model, { speaking: false, speechMs: 0, voiceAt: 0, at: 0 }); runSilero(true); }
+    else if (answerModeRef.current === 'voice') loadSilero();     // not loaded yet: ready for a later answer
     let speechMs = 0;
     let lastVoiceAt = 0;
+    let lastTickAt = startedAt;
     let noiseFloor = 0.01;
     let finished = false;
     let nudged = false;
@@ -409,7 +558,12 @@ export default function InterviewRoom({ roomId }) {
       if (finished || listenTokenRef.current !== token) return;
       finished = true;
       clearInterval(vadTimerRef.current);
-      if (recognitionRef.current) { recognitionRef.current.onend = null; try { recognitionRef.current.stop(); } catch { /* ignore */ } }
+      runSilero(false);
+      if (recognitionRef.current) {
+        recognitionRef.current.onend = null;
+        try { recognitionRef.current.stop(); } catch { /* ignore */ }
+        recognitionRef.current = null;          // stopped: no restart (its last results still arrive)
+      }
 
       if (!recorder) {
         // Browser-only STT: give the recognizer a moment to finalize
@@ -454,19 +608,28 @@ export default function InterviewRoom({ roomId }) {
     clearInterval(vadTimerRef.current);
     vadTimerRef.current = setInterval(() => {
       if (listenTokenRef.current !== token) { clearInterval(vadTimerRef.current); return; }
-      const t = Date.now();
+      const t = performance.now();
+      const step = Math.min(1000, t - lastTickAt);    // the time since the last look (more than 50 ms in a background tab)
+      lastTickAt = t;
       const level = readLevel();
       const threshold = Math.max(0.012, noiseFloor * 2.5);
-      if (level > threshold) {
-        speechMs += 50;
-        lastVoiceAt = t;
-      } else {
-        noiseFloor = noiseFloor * 0.97 + level * 0.03;
+      if (detector === 'model' && t - (model.at || startedAt) > VAD_STALE_MS) {
+        detector = 'loudness';
+        console.warn('The speech detector went quiet; this answer ends on loudness instead.');
       }
+      if (detector === 'model') {
+        speechMs = model.speechMs;
+        lastVoiceAt = Math.max(lastVoiceAt, model.voiceAt);
+      } else if (level > threshold) {
+        speechMs += step;
+        lastVoiceAt = t;
+      }
+      if (level <= threshold) noiseFloor = noiseFloor * 0.97 + level * 0.03;
       // browser captions also count as voice activity
       if (lastResultAt > lastVoiceAt) lastVoiceAt = lastResultAt;
       const heardSpeech = speechMs >= MIN_SPEECH_MS || browserText.length > 0;
-      if (heardSpeech && lastVoiceAt && t - lastVoiceAt > SILENCE_MS) finish();
+      const pause = speechMs < SHORT_ANSWER_MS ? SHORT_SILENCE_MS : SILENCE_MS;
+      if (heardSpeech && lastVoiceAt && t - lastVoiceAt > pause) finish();
       else if (heardSpeech && t - startedAt > MAX_ANSWER_MS) finish();
       else if (!heardSpeech && !nudged && t - startedAt > NUDGE_AFTER_MS) {
         nudged = true;
@@ -476,7 +639,7 @@ export default function InterviewRoom({ roomId }) {
         endForRef.current?.('no_response');
       }
     }, 50);
-  }, [SpeechRecognitionCtor, readLevel, recorderMime, stopListening, submitAnswer]);
+  }, [SpeechRecognitionCtor, loadSilero, readLevel, recorderMime, runSilero, stopListening, submitAnswer]);
 
   /* ── server state ──────────────────────────────────────────────────── */
   const finishInterview = useCallback(async (data = {}) => {
@@ -596,9 +759,10 @@ export default function InterviewRoom({ roomId }) {
     try {
       await audioCtxRef.current?.resume();
       const el = audioElRef.current;
-      if (el) { el.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA='; await el.play().catch(() => {}); }
+      if (el) { el.src = SILENT_WAV; await el.play().catch(() => {}); }
       window.speechSynthesis?.getVoices();
     } catch { /* ignore */ }
+    if (answerMode === 'voice') loadSilero();      // chosen spoken answers after the microphone check
     setStage(STAGE.CONNECTING);
     const preflight = {
       mic: micState === 'ready' ? 'ok' : micState === 'denied' ? 'denied' : navigator.mediaDevices?.getUserMedia ? 'not_checked' : 'unsupported',
@@ -882,7 +1046,7 @@ export default function InterviewRoom({ roomId }) {
                     <Keyboard size={13} /> Can’t use a microphone? Type your answers instead
                   </button>
                 )}
-                <SpeakerCheck state={speaker} onChange={setSpeaker} />
+                <SpeakerCheck state={speaker} onChange={setSpeaker} voice={speechCfg.server_tts ? testVoice : undefined} />
                 <BrowserChecks env={env} coding={coding} typed={typedMode} voiceSupported={voiceSupported} browser={browserName()} />
               </div>
 
