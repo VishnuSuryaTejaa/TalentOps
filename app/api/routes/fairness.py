@@ -1,39 +1,37 @@
-"""Fairness & Bias Lens aggregation (Task 6.5): k-anonymized cohort heatmap."""
+"""Fairness: who passes each hiring stage, by group.
+
+  GET /api/fairness/adverse-impact?job_id=&sample=      hiring managers (and admins)
+      Selection rates, impact ratios (the four-fifths rule) and findings, for each hiring stage and
+      each way of grouping people. Group counts only: nobody's own answers leave the server, and the
+      smallest group size shown is settings.K_ANONYMITY (the caller cannot lower it).
+      job_id   one job's applications; then only the groupings that do not use self-identification
+      sample   made-up applicants instead of real ones, to show how the page reads
+
+The numbers come from app/services/fairness.py (what is counted) and app/services/adverse_impact.py
+(the statistics).
+"""
+from __future__ import annotations
+
 from typing import Any
-from fastapi import APIRouter, Depends
+
+from fastapi import APIRouter, Depends, HTTPException
+
 from app.auth import require_roles
+from app.services import fairness
+from app.services import hiring_store as store
 
-from app.config import settings
-from app.services.database import db
-
-router = APIRouter()
-DRIFT_THRESHOLD = 0.75
+router = APIRouter(tags=["fairness"])
 
 
-@router.get("/api/fairness/heatmap", dependencies=[Depends(require_roles("hiring_manager"))])
-async def heatmap(role_id: str, k: int = settings.K_ANONYMITY) -> dict:
-    demographics = await db.query("demographics")
-    interviews = await db.query("interviews", role_id=role_id)
-    # mean question difficulty per candidate (aggregate-only — no ids leave here)
-    diff_by_candidate: dict[str, float] = {}
-    all_diffs: list[float] = []
-    for iv in interviews:
-        diffs = [q["difficulty_estimate"] for q in iv.get("questions", [])
-                 if q.get("difficulty_estimate") is not None]
-        if diffs:
-            diff_by_candidate[iv["candidate_id"]] = sum(diffs) / len(diffs)
-            all_diffs.extend(diffs)
-    overall = sum(all_diffs) / len(all_diffs) if all_diffs else 0.0
+@router.get("/api/fairness/adverse-impact")
+async def adverse_impact_view(job_id: str = "", sample: bool = False,
+                              user: dict = Depends(require_roles("hiring_manager"))) -> dict[str, Any]:
+    if sample:
+        return fairness.sample_report()
+    from app.services.interview_scheduler import list_scheduled_interviews
 
-    cohorts: dict[tuple[str, str], list[float]] = {}
-    for row in demographics:
-        candidate_id = row.get("candidate_id")
-        d = diff_by_candidate.get(str(candidate_id) if candidate_id else "")
-        if d is None:
-            continue
-        for dimension, value in (row.get("cohort") or {}).items():
-            cohorts.setdefault((dimension, str(value)), []).append(d)
-
-    from app.services.fairness import calculate_k_anonymity
-    res = calculate_k_anonymity(cohorts, k=k)
-    return {"role_id": role_id, **res}
+    jobs = store.all_items("jobs")
+    if job_id and not any(j["id"] == job_id for j in jobs):
+        raise HTTPException(404, "That job doesn't exist.")
+    return fairness.report(store.all_items("applications"), await list_scheduled_interviews(), fairness.self_ids(),
+                           jobs, job_id or None)

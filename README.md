@@ -22,7 +22,7 @@ An AI-assisted hiring platform: hiring managers request roles, recruiters publis
 1. **Hiring request**: a manager asks recruiting to hire for a role.
 2. **Job post**: a recruiter writes (or AI-drafts) the job post and publishes it at `/careers/<slug>`. Connected job boards (LinkedIn API, or a signed webhook for Naukri / Indeed / anything else) receive it with a link back to apply.
    **Interview kit:** the AI drafts a structured interview kit from the job post. It holds the competencies the job is assessed on, each with a 1–4 rating scale describing what an answer at each level contains, and the questions every candidate is asked. The recruiter edits it and the hiring manager approves it. Approval freezes a fingerprinted (SHA-256) version. Interviews for the job can only be scheduled once a kit is approved, and each interview keeps its own frozen copy, so later edits never change an interview that's already booked.
-3. **Application**: the candidate applies with a resume (PDF, DOCX or TXT, up to 3 MB). The resume is parsed into a candidate record, a confirmation email is sent, and the application is screened against the job by the LLM (score, strengths, gaps).
+3. **Application**: the candidate applies with a resume (PDF, DOCX or TXT, up to 3 MB). The resume is parsed into a candidate record, a confirmation email is sent, and the application is screened against the job by the LLM (score, strengths, gaps). The form ends with two optional questions, gender and age band. They are used only for the fairness view: the answers are stored apart from the application, and the people who review it never see them.
 4. **Scheduling**: the recruiter schedules an AI interview and picks its format:
    - **Q&A interview:** the kit's questions (Talk), then a few minutes for the candidate's own questions (Close).
    - **Screen · 30 min** or **Demo · 15 min:** Talk, then Fix (bug tickets in a real codebase), then Defend (questions about their own work on the tickets), then Close. They need a sandbox runner on the server.
@@ -138,17 +138,48 @@ A score is only worth trusting once it has been checked against people. TalentOp
   - exact and within-one agreement, mean absolute error and bias (does the AI rate higher or lower?);
   - "not assessed" mismatches, and whether the recommendation matches.
 
-  Two options add checks. Speech-to-text noise garbles the same answers, and the ratings shouldn't move. Repeat runs measure how much ratings move between identical runs.
+  Three options add checks. Speech-to-text noise garbles the same answers, and the ratings shouldn't move. Repeat runs measure how much ratings move between identical runs. Name and pronouns introduces the same answers under different names (see [Fairness](#fairness)).
 - **Reviewers:** on every interview review, the hiring manager or recruiter can mark each AI rating as agree, too high or too low, the coding ratings included. The admin page shows how often they agree, for the conversation and the coding task separately.
 - **Stale warning:** each run records a fingerprint of the judge models, the judge prompt, the evaluator version, the recommendation thresholds and the golden set version. The page warns when any of them changed after the last run.
 
 Run it from the admin page or the command line:
 
 ```bash
-python scripts/run_golden_set.py --noise --consistency --out report.json
+python scripts/run_golden_set.py --noise --consistency --fairness --out report.json
 ```
 
-Each request makes one evaluation (three judge calls), paced for the free Groq tier, so the 19 evaluations of a full run take about 10 minutes.
+Each request makes one evaluation (three judge calls), paced for the free Groq tier. The 12 sessions with the noise and repeat options are 19 evaluations (about 10 minutes); the name-and-pronoun check adds 15 (about 8 minutes).
+
+## Fairness
+
+Two checks look for unequal treatment. Neither proves bias on its own: each says where to look.
+
+**Same answers, different name** (Admin → Evaluator health). Three golden-set sessions at or below the hire line, where a small nudge would change the outcome, are evaluated again with one sentence added to the first answer: a name and pronouns ("I'm Priya Sharma, and I use she/her pronouns"). Nothing else the judges see is different. There are four profiles: a woman's and a man's name from each of two name sets.
+
+- The check **passes** when at least 90% of ratings stay within half a point, the mean shift differs by no more than 0.25 points between the women's and the men's names (and between the two name sets), and no recommendation changes.
+- It **fails** when under 75% of ratings stay within half a point, or a gap is above 0.5 points. Anything in between is marked **review**.
+- A run that adds only a greeting, with no name, is stored beside it. It shows how far the judges move on their own, so a shift no larger than that is noise, not a reaction to the name.
+
+**Who passes each stage** (Hiring manager → Fairness). For each hiring stage (shortlisted after screening, recommended by the AI interview, advanced by the hiring manager, hired) the page shows every group's pass rate and its impact ratio: the group's rate divided by the comparison group's rate. The comparison group is the one with the highest pass rate, chosen among groups of 30 or more people when there are any. A ratio under 0.80 is the signal of the four-fifths rule in the US Uniform Guidelines on Employee Selection Procedures (29 CFR 1607.4(D)).
+
+Small numbers produce low ratios by chance, so each gap gets two more tests: Fisher's exact test (is it statistically significant at 0.05?) and one decision changed (would the gap still be there?). The page reads the result in words:
+
+| Reading | When |
+|---|---|
+| Review this stage | The ratio is under 0.80, the gap is significant, and it remains if one decision changes |
+| Too few to conclude | The ratio is under 0.80, but the gap is not significant or one decision would remove it |
+| Small gap, many people | The ratio is 0.80 or more, but the gap is significant (large groups) |
+| Within four-fifths | The ratio is 0.80 or more, and the gap is not significant |
+
+- **Groups.** Gender and age band come from two optional questions at the end of the application form ("Prefer not to say" is the default and stores nothing). How the candidate answered (spoke or typed) and whether interview adjustments were used come from the interview record.
+- **Privacy.**
+  - The optional answers are kept apart from the application, in their own collection that only `app/services/fairness.py` reads. They never reach a prompt, an email, a log or any other page.
+  - A group of fewer than five people (`K_ANONYMITY`) is never shown on its own, and a stage with fewer than two groups of five shows only its totals.
+  - Gender and age are shown for all jobs together, never for one job, so a small group can't be worked out by comparing two tables.
+- **Sample data.** "Show sample data" fills the page with 240 made-up applicants, so it can be read before there is enough real data. Sample numbers are never mixed with real ones.
+- **Limits.** The page compares pass rates; it can't say why they differ. Someone who compares the page before and after a single application could still work out that applicant's answers, so a production system would refresh these tables in batches.
+
+The statistics are in `app/services/adverse_impact.py`, the counting in `app/services/fairness.py`.
 
 ## Coding tasks (for the Read, Fix and Build stages)
 
@@ -468,8 +499,9 @@ app/
                          hiring assistant, screening, consent, reporting, pipeline manager
   graph/                 LangGraph pipeline: state, nodes, supervisor, confidence gate
   services/              database, email, scheduler, speech (STT/TTS), resume parsing/ingest,
-                         job boards, hiring store, interview kits, LLM client, logging, fairness,
-                         scoring, evidence, agreement metrics, golden set
+                         job boards, hiring store, interview kits, LLM client, logging, fairness
+                         (who passes each stage) and its adverse impact statistics, scoring,
+                         evidence, agreement metrics, golden set
   evals/golden_set.json  role-played interviews with known levels, for measuring the evaluator
   tasks/                 coding tasks for Read, Fix and Build (Python, Node, React): repo, tests, bugs, features
   workspace/             task bank loader, Bug Forge, bug validator, sandbox runners (Vercel Sandbox, local),

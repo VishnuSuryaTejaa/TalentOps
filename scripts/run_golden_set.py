@@ -1,7 +1,7 @@
 """Run the golden set from the command line and print how well the AI evaluator agrees.
 
     python scripts/run_golden_set.py                    # agreement on every golden session
-    python scripts/run_golden_set.py --noise --consistency
+    python scripts/run_golden_set.py --noise --consistency --fairness
     python scripts/run_golden_set.py --out report.json  # also save the full run as JSON
 
 The run is stored the same way the admin "Evaluator health" page stores it, so it shows up there
@@ -60,18 +60,31 @@ def report(run: dict) -> None:
     if m.get("consistency"):
         c = m["consistency"]
         print(f"Consistency: {pct(c['identical'])} of repeated ratings identical (mean range {num(c['mean_range'])}, largest {c['max_range']})")
+    if m.get("fairness"):
+        f = m["fairness"]
+        print(f"\nName and pronoun check: {f['verdict']}  ·  {f['cases']} of {f['expected_cases']} comparisons  ·  "
+              f"{pct(f['within_tolerance'])} of {f['ratings']} ratings within half a point "
+              f"(mean shift {num(f['mean_shift'])}, largest {num(f['max_shift'], 1)})")
+        print(f"  Recommendation changed {f['recommendation_changes']}×, assessed/not assessed changed {f['changed_assessment']}×")
+        for factor, d in f["factors"].items():
+            levels = ", ".join(f"{level} {d['levels'][level]['mean_shift']:+.2f}" for level in d["levels"])
+            print(f"  {factor}: {levels}  (gap {num(d['gap'])}, limit {f['max_gap']})")
+        if f.get("greeting_only"):
+            g = f["greeting_only"]
+            print(f"  For scale, the greeting alone moved ratings by {num(g['mean_shift'])} on average (largest {num(g['max_shift'], 1)})")
 
 
 async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--noise", action="store_true", help="also evaluate speech-to-text style noisy versions")
     parser.add_argument("--consistency", action="store_true", help="also repeat some sessions to measure stability")
+    parser.add_argument("--fairness", action="store_true", help="also evaluate some sessions with only a name and pronouns added")
     parser.add_argument("--pause", type=float, default=15.0, help="seconds between evaluations (free-tier pacing)")
     parser.add_argument("--out", help="write the whole run (with every evaluation) to this JSON file")
     args = parser.parse_args()
 
     run = golden.create_run({"email": "cli@talentops.local", "name": "Command line"},
-                            consistency=args.consistency, noise=args.noise)
+                            consistency=args.consistency, noise=args.noise, fairness=args.fairness)
     total = len(run["items"])
     print(f"Run {run['id']}: {total} evaluations, config {run['config']['fingerprint']}")
     while run["status"] == "running":
@@ -79,12 +92,13 @@ async def main() -> None:
         run = await golden.step(run["id"])
         done = [i for i in run["items"] if i["status"] != "pending"]
         last = max(done, key=lambda i: i.get("at") or "")
-        label = f"{last['session_id']}{' (' + last['variant'] + ')' if last.get('variant') else ''}"
+        variant = ":".join(x for x in (last.get("variant"), last.get("profile")) if x)
+        label = f"{last['session_id']}{' (' + variant + ')' if variant else ''}"
         if last["status"] == "done":
             ratings = ", ".join(f"{k}={v}" for k, v in last["ratings"].items())
-            print(f"[{len(done)}/{total}] {label:<16} {last['recommendation']:<11} {ratings}  ({time.monotonic() - started:.1f}s)")
+            print(f"[{len(done)}/{total}] {label:<22} {last['recommendation']:<11} {ratings}  ({time.monotonic() - started:.1f}s)")
         else:
-            print(f"[{len(done)}/{total}] {label:<16} FAILED: {last.get('error')}")
+            print(f"[{len(done)}/{total}] {label:<22} FAILED: {last.get('error')}")
         if run["status"] == "running":
             time.sleep(max(0.0, args.pause - (time.monotonic() - started)))
     report(run)

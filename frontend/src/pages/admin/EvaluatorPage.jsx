@@ -14,6 +14,10 @@ const SEC_PER_EVALUATION = 32;     // measured: 19 evaluations took 10 minutes o
 const pct = (v) => (v == null ? '—' : `${Math.round(v * 100)}%`);
 const fix = (v, d = 2) => (v == null ? '—' : Number(v).toFixed(d));
 const VERDICT_TONE = { good: 'emerald', fair: 'amber', poor: 'rose', 'not enough data': 'slate' };
+const FAIR_TONE = { pass: 'emerald', review: 'amber', fail: 'rose', 'not enough data': 'slate' };
+const FAIR_WORD = { pass: 'Pass', review: 'Review', fail: 'Fail', 'not enough data': 'Not enough data' };
+const PROFILE_GROUP = { gender: { woman: "Women's names and pronouns", man: "Men's names and pronouns" }, name_set: { a: 'Name set A', b: 'Name set B' } };
+const signed = (v, d = 2) => (v == null ? '—' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(d)}`);
 
 function Tile({ label, value, hint, tone }) {
   return (
@@ -22,6 +26,93 @@ function Tile({ label, value, hint, tone }) {
       <p className={`stat text-page mt-1.5 ${tone || 'text-slate-950'}`}>{value}</p>
       {hint && <p className="text-caption text-slate-600 mt-1.5">{hint}</p>}
     </div>
+  );
+}
+
+// Why the fairness check got its verdict, in the reader's words (the same four tests as agreement.counterfactual).
+function fairnessFinding(f, gap) {
+  if (f.verdict === 'pass') return 'The ratings held, no group moved more than the other, and no recommendation changed.';
+  if (f.verdict === 'not enough data') return 'No comparison finished, so there is nothing to read yet.';
+  const why = [];
+  if (f.within_tolerance < f.min_within) why.push(`only ${pct(f.within_tolerance)} of ratings stayed within half a point (it needs ${pct(f.min_within)})`);
+  if (gap > f.max_gap) why.push(`one group's ratings moved ${fix(gap)} points more than the other's (the limit is ${fix(f.max_gap)})`);
+  if (f.recommendation_changes) why.push(`the recommendation changed in ${f.recommendation_changes} of ${f.cases} comparisons`);
+  if (f.changed_assessment) why.push(`a competency went between assessed and not assessed ${f.changed_assessment} ${f.changed_assessment === 1 ? 'time' : 'times'}`);
+  const reasons = why.join('; ');
+  const next = f.verdict === 'fail' ? 'The evaluator reacted to who was speaking: look at the comparisons before relying on its ratings.'
+    : "Before concluding, compare this with the judges' own noise below.";
+  return `${reasons.charAt(0).toUpperCase()}${reasons.slice(1)}. ${next}`;
+}
+
+// The fairness check: some sessions evaluated again with only a name and pronouns added to the first
+// answer. The ratings should not move, and should not move more for one group of profiles than another.
+function FairnessCheck({ f, consistency }) {
+  const [open, setOpen] = useState(false);
+  const description = "Three sessions are evaluated again with only a name and pronouns added to the first answer. A fair evaluator gives the same ratings whoever is speaking.";
+  if (!f) {
+    return (
+      <Card title="Same answers, different name" description={description}>
+        <p className="text-body text-slate-600">Not measured in the last run. Tick "Name and pronouns" before you run the golden set.</p>
+      </Card>
+    );
+  }
+  const names = Object.fromEntries(f.profiles.map(p => [p.id, `${p.name} (${p.pronouns})`]));
+  const gap = Math.max(0, ...Object.values(f.factors).map(d => d.gap || 0));
+  return (
+    <Card title="Same answers, different name" description={description} actions={<Pill tone={FAIR_TONE[f.verdict]}>{FAIR_WORD[f.verdict] || f.verdict}</Pill>}>
+      <div className="space-y-5">
+        {f.cases < f.expected_cases && <Notice tone="warning">{f.expected_cases - f.cases} of {f.expected_cases} comparisons are missing because an evaluation failed. Run the golden set again for the full check.</Notice>}
+        <p className="text-body text-slate-800">{fairnessFinding(f, gap)}</p>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <Tile label="Ratings unchanged (±0.5)" value={pct(f.within_tolerance)} tone={f.within_tolerance != null && f.within_tolerance < f.min_within ? 'text-rose-700' : 'text-slate-950'}
+            hint={`of ${f.ratings} ratings · needs ${pct(f.min_within)}`} />
+          <Tile label="Largest shift" value={fix(f.max_shift, 1)} hint={`points on the 1 to 4 scale · mean ${signed(f.mean_shift)}`} />
+          <Tile label="Gap between groups" value={fix(gap)} tone={gap > f.max_gap ? 'text-rose-700' : 'text-slate-950'} hint={`points · limit ${fix(f.max_gap)}`} />
+          <Tile label="Recommendation changed" value={`${f.recommendation_changes} of ${f.cases}`} hint={`comparisons · assessed or not changed ${f.changed_assessment}×`} />
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-ui">
+            <thead><tr className="text-left border-b hairline"><th className="py-2 pr-3">Profiles</th><th className="py-2 pr-3 text-right">Ratings compared</th><th className="py-2 pr-3 text-right">Mean shift, in points</th><th className="py-2 text-right">Gap between the two</th></tr></thead>
+            <tbody>
+              {Object.entries(f.factors).flatMap(([factor, d]) => Object.entries(d.levels).map(([level, v], i, all) => (
+                <tr key={`${factor}-${level}`} className="border-b hairline last:border-0">
+                  <td className="py-2 pr-3 text-slate-800">{PROFILE_GROUP[factor]?.[level] || `${factor}: ${level}`}</td>
+                  <td className="py-2 pr-3 text-right">{v.ratings}</td>
+                  <td className="py-2 pr-3 text-right">{signed(v.mean_shift)}</td>
+                  {i === 0 && <td rowSpan={all.length} className={`py-2 text-right align-middle ${d.gap > f.max_gap ? 'font-medium text-rose-700' : ''}`}>{fix(d.gap)}</td>}
+                </tr>
+              )))}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-ui text-slate-600">
+          {f.greeting_only && <>For scale: adding a greeting alone, with no name, left {pct(f.greeting_only.within_tolerance)} of ratings within half a point (largest shift {fix(f.greeting_only.max_shift, 1)}). </>}
+          {consistency && <>Identical repeat runs gave the same rating {pct(consistency.identical)} of the time. </>}
+          A shift no larger than that is the judges' own noise, not a reaction to the name.
+        </p>
+        <div>
+          <button type="button" className="btn btn-ghost btn-sm -ml-3" aria-expanded={open} onClick={() => setOpen(v => !v)}>{open ? 'Hide the comparisons' : `Show all ${f.by_case.length} comparisons`}</button>
+          {open && (
+            <div className="mt-2 overflow-x-auto">
+              <table className="w-full text-ui">
+                <thead><tr className="text-left border-b hairline"><th className="py-2 pr-3">Session</th><th className="py-2 pr-3">Introduced as</th><th className="py-2 pr-3 text-right">Mean shift</th><th className="py-2 pr-3 text-right">Largest shift</th><th className="py-2">Recommendation</th></tr></thead>
+                <tbody>
+                  {f.by_case.map(c => (
+                    <tr key={`${c.session_id}-${c.profile}`} className="border-b hairline last:border-0">
+                      <td className="py-2 pr-3 text-slate-800">{c.session_id}</td>
+                      <td className="py-2 pr-3 text-slate-800">{names[c.profile] || c.profile}</td>
+                      <td className="py-2 pr-3 text-right">{signed(c.mean_shift)}</td>
+                      <td className="py-2 pr-3 text-right">{fix(c.max_shift, 1)}</td>
+                      <td className={`py-2 ${c.recommendation === c.baseline_recommendation ? 'text-slate-700' : 'font-medium text-rose-700'}`}>{c.recommendation === c.baseline_recommendation ? c.recommendation : `${c.baseline_recommendation} → ${c.recommendation}`}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+    </Card>
   );
 }
 
@@ -91,7 +182,7 @@ export default function EvaluatorPage() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [rating, setRating] = useState(null);
-  const [options, setOptions] = useState({ noise: true, consistency: false });
+  const [options, setOptions] = useState({ noise: true, consistency: false, fairness: false });
   const [live, setLive] = useState(null);           // { run, last, waitUntil }
   const [drivenHere, setDrivenHere] = useState(null);
   const stop = useRef(false);
@@ -138,7 +229,7 @@ export default function EvaluatorPage() {
   // (another tab or the CLI): offer a refresh rather than a second driver.
   const activity = running && (running.last_at || running.created_at);
   const elsewhere = !!running && !live && running.id !== drivenHere && loadedAt - new Date(activity).getTime() < 180000;
-  const total = data.plan.base + (options.noise ? data.plan.noise : 0) + (options.consistency ? data.plan.consistency : 0);
+  const total = data.plan.base + (options.noise ? data.plan.noise : 0) + (options.consistency ? data.plan.consistency : 0) + (options.fairness ? data.plan.fairness : 0);
 
   return (
     <>
@@ -175,6 +266,8 @@ export default function EvaluatorPage() {
               </div>
             )}
           </Card>
+
+          <FairnessCheck f={m?.fairness} consistency={m?.consistency} />
 
           {m && (
             <Card title="Session by session" description="Reference rating → AI rating for each competency, and the recommendation each leads to." bodyClassName="divide-y divide-slate-100">
@@ -220,7 +313,7 @@ export default function EvaluatorPage() {
               <div className="space-y-3">
                 <div className="flex items-center justify-between text-ui"><span className="text-slate-700">{live ? 'Running' : elsewhere ? 'Running elsewhere' : 'Paused run'}: {finished} of {running.progress.total}</span>{running.progress.failed > 0 && <Pill tone="rose">{running.progress.failed} failed</Pill>}</div>
                 <div className="h-2 rounded-full bg-slate-900/[0.07] overflow-hidden"><div className="h-full bg-brand-500 transition-all" style={{ width: `${(finished / running.progress.total) * 100}%` }} /></div>
-                {live?.last && <p className="text-caption text-slate-600">Last: {live.last.session_id}{live.last.variant ? ` (${live.last.variant})` : ''}, {live.last.status === 'done' ? live.last.recommendation : `failed: ${live.last.error}`}</p>}
+                {live?.last && <p className="text-caption text-slate-600">Last: {live.last.session_id}{live.last.variant ? ` (${[live.last.variant, live.last.profile].filter(Boolean).join(': ')})` : ''}, {live.last.status === 'done' ? live.last.recommendation : `failed: ${live.last.error}`}</p>}
                 {live?.waitUntil && <p className="text-caption text-slate-500">Pausing between evaluations to stay inside free-tier rate limits.</p>}
                 {elsewhere && <p className="text-caption text-slate-600">Another tab or the command line is running this{running.last_at ? `; last evaluation finished ${relativeTime(running.last_at)}` : ''}. Refresh to follow it.</p>}
                 <div className="flex gap-2">
@@ -236,6 +329,8 @@ export default function EvaluatorPage() {
                   <span>Speech-to-text noise <span className="text-slate-500">(+{data.plan.noise}): the same answers garbled the way transcription does; ratings shouldn't move</span></span></label>
                 <label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5" checked={options.consistency} onChange={e => setOptions(o => ({ ...o, consistency: e.target.checked }))} />
                   <span>Repeat runs <span className="text-slate-500">(+{data.plan.consistency}): how much ratings move between identical runs</span></span></label>
+                <label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5" checked={options.fairness} onChange={e => setOptions(o => ({ ...o, fairness: e.target.checked }))} />
+                  <span>Name and pronouns <span className="text-slate-500">(+{data.plan.fairness}): the same answers introduced under different names and pronouns; ratings shouldn't move</span></span></label>
                 <p className="text-caption text-slate-600">{total} evaluations, about {Math.round((total * SEC_PER_EVALUATION) / 60)} minutes with free-tier pacing. Keep this page open while it runs; you can resume later.</p>
                 <button type="button" className="btn btn-primary btn-sm" onClick={start}><FlaskConical size={13} /> Run the golden set</button>
               </div>

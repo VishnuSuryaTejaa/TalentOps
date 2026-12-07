@@ -4,7 +4,7 @@ Admin (golden set, see app/services/golden.py):
   GET  /api/admin/evaluator                       overview: config, latest run, sessions, feedback
   GET  /api/admin/evaluator/golden/{id}           one golden session to read and rate
   PUT  /api/admin/evaluator/golden/{id}/labels    {"ratings": {competency_id: 1-4 | null}} (your ratings)
-  POST /api/admin/evaluator/runs                  {"consistency", "noise"} → a new run
+  POST /api/admin/evaluator/runs                  {"consistency", "noise", "fairness"} → a new run
   POST /api/admin/evaluator/runs/{id}/step        evaluate the next session of the run
   POST /api/admin/evaluator/runs/{id}/cancel      stop a run
   GET  /api/admin/evaluator/runs/{id}             a run with every evaluation
@@ -65,7 +65,8 @@ async def overview(user: dict = Depends(admin_only)) -> dict[str, Any]:
         "sessions": sessions,
         "feedback": golden.feedback_summary(),
         "plan": {"base": len(golden.sessions()), "noise": len(golden.NOISE_SESSIONS),
-                 "consistency": len(golden.CONSISTENCY_SESSIONS) * golden.CONSISTENCY_REPEATS},
+                 "consistency": len(golden.CONSISTENCY_SESSIONS) * golden.CONSISTENCY_REPEATS,
+                 "fairness": len(golden.FAIRNESS_SESSIONS) * (len(golden.IDENTITY_PROFILES) + 1)},
     }
 
 
@@ -98,6 +99,7 @@ async def save_labels(session_id: str, body: LabelsIn, user: dict = Depends(admi
 class RunIn(BaseModel):
     consistency: bool = False
     noise: bool = False
+    fairness: bool = False
 
 
 @router.post("/api/admin/evaluator/runs")
@@ -105,7 +107,8 @@ async def start_run(body: RunIn, user: dict = Depends(admin_only)) -> dict[str, 
     running = next((r for r in golden.list_runs() if r.get("status") == "running"), None)
     if running:
         raise HTTPException(409, "A run is already in progress. Resume it or cancel it first.")
-    return {"run": _summary(golden.create_run(user, consistency=body.consistency, noise=body.noise))}
+    return {"run": _summary(golden.create_run(user, consistency=body.consistency, noise=body.noise,
+                                              fairness=body.fairness))}
 
 
 @router.post("/api/admin/evaluator/runs/{run_id}/step")

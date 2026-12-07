@@ -636,7 +636,9 @@ def _published_job(slug: str) -> dict[str, Any]:
 
 @router.get("/api/public/jobs/{slug}")
 async def public_job(slug: str) -> dict[str, Any]:
-    return {"company_name": settings.COMPANY_NAME, "job": _public_job(_published_job(slug))}
+    from app.services.fairness import SELF_ID_QUESTIONS
+    return {"company_name": settings.COMPANY_NAME, "job": _public_job(_published_job(slug)),
+            "self_id_questions": SELF_ID_QUESTIONS}
 
 
 class ResumeIn(BaseModel):
@@ -656,6 +658,7 @@ class ApplyIn(BaseModel):
     consent: bool = False
     source: str = ""
     website: str = ""              # honeypot: real people never fill this hidden field
+    self_id: dict[str, Any] = Field(default_factory=dict)   # voluntary {"gender", "age_band"}: stored apart, see services/fairness.py
 
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -745,6 +748,13 @@ async def apply_to_job(slug: str, body: ApplyIn, request: Request) -> dict[str, 
         "communications": [],
         "created_at": store.now_iso(),
     })
+    # Voluntary self-identification never goes into the application above, the screening below, an email
+    # or a log: it is stored apart and only ever read as group counts (app/services/fairness.py).
+    try:
+        from app.services import fairness
+        fairness.save_self_id(app["id"], body.self_id)
+    except Exception as exc:
+        logger.warning("Could not store the self-identification of %s (%s)", app["id"], type(exc).__name__)
 
     record = await send_email(email, *_confirmation_email(name, job["title"]))
     store.update("applications", app["id"], lambda a: a["communications"].append({

@@ -341,8 +341,8 @@ function Field({ id, label, optional, children }) {
   );
 }
 
-function ApplyForm({ job, onDone }) {
-  const [form, setForm] = useState({ name: '', email: '', phone: '', location: '', linkedin_url: '', portfolio_url: '', cover_letter: '', consent: false, website: '' });
+function ApplyForm({ job, questions = [], onDone }) {
+  const [form, setForm] = useState({ name: '', email: '', phone: '', location: '', linkedin_url: '', portfolio_url: '', cover_letter: '', consent: false, website: '', self_id: {} });
   const [file, setFile] = useState(null);
   const [drag, setDrag] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -412,6 +412,28 @@ function ApplyForm({ job, onDone }) {
           <textarea id="a-cl" rows={4} className="input" placeholder="A short note about why this role interests you." value={form.cover_letter} onChange={set('cover_letter')} />
         </Field>
       </div>
+
+      {questions.length > 0 && (
+        <fieldset className="lg:col-span-2 rounded-[12px] border border-slate-900/10 bg-white/60 px-5 pt-3 pb-5">
+          <legend className="px-1.5 text-ui font-medium text-slate-800">About you <span className="font-normal text-slate-500">· optional</span></legend>
+          <p className="text-ui leading-relaxed text-slate-600">
+            We ask these questions only to check that our hiring is fair to every group. Your answers are kept apart from your application:
+            the people who review it never see them, they are never used to assess you, and we only ever look at totals for groups of people.
+          </p>
+          <div className="mt-4 grid sm:grid-cols-2 gap-x-6 gap-y-4">
+            {questions.map(q => (
+              <div key={q.id}>
+                <label htmlFor={`a-self-${q.id}`} className="label">{q.label}</label>
+                <select id={`a-self-${q.id}`} className="input h-11" value={form.self_id[q.id] || ''}
+                  onChange={e => setForm(f => ({ ...f, self_id: { ...f.self_id, [q.id]: e.target.value } }))}>
+                  <option value="">Prefer not to say</option>
+                  {q.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+              </div>
+            ))}
+          </div>
+        </fieldset>
+      )}
 
       <div className="hidden" aria-hidden="true"><label>Website<input tabIndex={-1} autoComplete="off" value={form.website} onChange={set('website')} /></label></div>
 
@@ -524,7 +546,7 @@ export function JobPostPage({ slug }) {
                 <h2 className="display text-display-s sm:text-display-m mt-4 text-slate-950">Apply for<br /><span className="text-slate-500">{job.title}</span></h2>
                 <p className="mt-5 text-body text-slate-600 max-w-xs">Fields marked optional can be skipped. Your resume is all we really need.</p>
               </div>
-              <div className="max-w-[820px]">{submitted ? <Submitted job={job} email={submitted} /> : <ApplyForm job={job} onDone={setSubmitted} />}</div>
+              <div className="max-w-[820px]">{submitted ? <Submitted job={job} email={submitted} /> : <ApplyForm job={job} questions={data.self_id_questions || []} onDone={setSubmitted} />}</div>
             </div>
           </section>
         </>
