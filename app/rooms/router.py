@@ -38,6 +38,7 @@ from pydantic import BaseModel, Field
 from app.auth import require_roles
 from app.rooms import interview_engine
 from app.rooms.room_manager import room_manager
+from app.services import llm_metrics
 from app.workspace.assistant import AskIn, DecisionIn, HypothesisIn, PlanIn
 
 logger = logging.getLogger("talentops.rooms_router")
@@ -139,6 +140,7 @@ class FileIn(BaseModel):
     base_hash: str | None = Field(None, max_length=64)
 
 
+@llm_metrics.track("workspace")
 async def _workspace(room_id: str, token: str, op: str, **args: Any) -> dict[str, Any]:
     from app.workspace import controller, tasks
     from app.workspace.runner import SandboxError
@@ -305,6 +307,15 @@ async def live_workspace(room_id: str, since: str | None = None) -> dict[str, An
     batch, then (with the last response's cursor as `since`) only what was written since."""
     try:
         return await interview_engine.live_workspace(room_id, since)
+    except interview_engine.SessionError as exc:
+        raise _http(exc)
+
+
+@router.get("/{room_id}/reliability", dependencies=[Depends(require_roles("recruiter", "hiring_manager"))])
+async def room_reliability(room_id: str) -> dict[str, Any]:
+    """Model calls of this interview: time, tokens, estimated cost, and anything that was degraded."""
+    try:
+        return await interview_engine.reliability(room_id)
     except interview_engine.SessionError as exc:
         raise _http(exc)
 

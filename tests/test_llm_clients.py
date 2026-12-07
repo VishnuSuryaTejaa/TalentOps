@@ -15,6 +15,8 @@ LIMITED = '{"error":{"message":"Rate limit reached ... Please try again in 1.095
 @pytest.fixture
 def groq(monkeypatch):
     monkeypatch.setattr(settings, "GROQ_API_KEY", "gsk_test_only")
+    monkeypatch.setattr(settings, "LLM_FALLBACK_MODEL", "")
+    monkeypatch.setattr(settings, "AI_GATEWAY_API_KEY", "")
     slept: list[float] = []
 
     async def fake_sleep(seconds):

@@ -68,7 +68,7 @@ from typing import Any
 
 from app.rooms import accommodations, stages
 from app.rooms.models import InterviewRoom, RoomStatus
-from app.services import evidence, interview_kits
+from app.services import evidence, interview_kits, llm_metrics
 from app.rooms.room_manager import load_room_rubric
 from app.services.database import db
 from app.supabase_client import log_event
@@ -759,6 +759,7 @@ async def live_workspace(room_id: str, since: str | None = None) -> dict[str, An
             "truncated": len(docs) >= events.LISTING_LIMIT}
 
 
+@llm_metrics.track("next_stage")
 async def continue_after_fix(room_id: str) -> dict[str, Any]:
     """After the coding stage: the interviewer's next prompt (Defend's first question, or Close), or the
     goodbye. Planning Defend's questions takes a few seconds; a second request meanwhile (the candidate
@@ -1230,6 +1231,7 @@ async def finalize(row: dict[str, Any], reason: str, ended_by: str) -> dict[str,
     return {"already_ended": False, "questions_answered": answered, "reason": reason}
 
 
+@llm_metrics.track("evaluation")
 async def evaluate_room(room_id: str) -> dict[str, Any]:
     """Score a finished interview once. Safe to call repeatedly (and concurrently, best effort)."""
     row = await _load_row(room_id)
@@ -1311,6 +1313,7 @@ async def expire_if_stale(row: dict[str, Any]) -> dict[str, Any]:
 
 # ── candidate turns ──────────────────────────────────────────────────────────
 
+@llm_metrics.track("start")
 async def start(room_id: str, consented: bool, consent_text: str = "", preflight: dict[str, Any] | None = None,
                 answer_mode: str = "voice") -> dict[str, Any]:
     """Consent, then the greeting and the first question (or, for an interview under way, where it was).
@@ -1409,6 +1412,7 @@ async def start(room_id: str, consented: bool, consent_text: str = "", preflight
     return _active_payload(session, await _speech(greeting))
 
 
+@llm_metrics.track("answer")
 async def answer(room_id: str, turn: int, text: str, mode: str = "voice",
                  pastes: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """The candidate's answer to the prompt `turn`. `mode` says whether they spoke or typed it; a typed answer
@@ -1631,6 +1635,19 @@ async def monitor(room_id: str) -> dict[str, Any]:
         "evaluation_status": meta.get("evaluation_status"),
         "server_time": _iso(_now()),
     }
+
+
+async def reliability(room_id: str) -> dict[str, Any]:
+    """The interview's model calls added up (time, tokens, estimated cost) and what was degraded, for staff."""
+    row = await _load_row(room_id)
+    flow = ((row.get("metadata") or {}).get("session") or {}).get("stages") or {}
+    out = llm_metrics.summary(str(row["room_id"]))
+    if flow.get("fallback_from"):
+        wanted = (stages.TEMPLATES.get(flow["fallback_from"]) or {}).get("name") or flow["fallback_from"]
+        out["degradations"].insert(0, {"kind": "template", "count": 1,
+                                       "text": f"Scheduled as {wanted}, but it could not run here; the interview "
+                                               f"switched to {flow.get('name') or flow.get('template')}."})
+    return out
 
 
 async def end(room_id: str, reason: str = "candidate_ended", ended_by: str = "candidate") -> dict[str, Any]:

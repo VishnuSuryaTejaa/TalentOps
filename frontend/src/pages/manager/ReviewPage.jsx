@@ -190,6 +190,7 @@ export default function ReviewPage({ roomId }) {
   const [mark, setMark] = useState(null);                // the answer a claim's link opened: {turn, start, end}
   const [integrity, setIntegrity] = useState(null);      // the integrity flags and reviewers' decisions
   const evaluated = evalState === 'ready';
+  const [reliability, setReliability] = useState(null);  // model calls: time, tokens, estimated cost, degradations
   const [allAnswers, setAllAnswers] = useState({ talk: false, defend: false });   // "Show all" in the two answer lists
   // A claim's link: its answer may be in the part of a list that is folded, so both lists open first.
   const showAnswer = useCallback((m) => { setAllAnswers({ talk: true, defend: true }); setMark({ ...m, at: Date.now() }); }, []);
@@ -199,6 +200,13 @@ export default function ReviewPage({ roomId }) {
   useEffect(() => {
     let alive = true;
     api(`/api/rooms/${roomId}/replay?summary=true`).then(d => alive && setCoding(d)).catch(() => alive && setCoding(null));
+    return () => { alive = false; };
+  }, [roomId, evaluated]);
+
+  // How the models behaved during this interview; loaded again once the evaluation's own calls are in.
+  useEffect(() => {
+    let alive = true;
+    api(`/api/rooms/${roomId}/reliability`).then(d => alive && setReliability(d)).catch(() => alive && setReliability(null));
     return () => { alive = false; };
   }, [roomId, evaluated]);
 
@@ -419,10 +427,43 @@ export default function ReviewPage({ roomId }) {
               </div>
             </Card>
           )}
+          <ReliabilityCard data={reliability} />
           {evalState === 'ready' && <DebriefChat roomId={roomId} />}
         </div>
       </div>
     </>
+  );
+}
+
+const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`;
+
+/** How the models behaved in this interview: anything degraded first, then time, tokens and estimated cost. */
+function ReliabilityCard({ data }) {
+  if (!data || !data.calls) return null;
+  const rows = [
+    ['Model calls', `${data.calls}${data.failed ? ` · ${data.failed} failed` : ''}`],
+    data.latency_ms && ['Typical wait', `${seconds(data.latency_ms.median)} · longest ${seconds(data.latency_ms.max)}`],
+    ['Tokens', data.tokens.total.toLocaleString()],
+    ['Estimated cost', `${data.cost_is_rough ? 'about ' : ''}$${data.cost_usd.toFixed(3)}`],
+  ].filter(Boolean);
+  return (
+    <Card title="Reliability" description="How the AI models behaved during this interview.">
+      {data.degradations.length > 0 ? (
+        <ul className="mb-3 space-y-2">
+          {data.degradations.map(d => (
+            <li key={d.kind} className="rounded-md bg-signal-50 px-3 py-2 text-caption text-slate-700">{d.text}</li>
+          ))}
+        </ul>
+      ) : <p className="mb-3 text-caption text-slate-600">Nothing was degraded: every model call was answered by its usual model.</p>}
+      <dl className="space-y-1.5">
+        {rows.map(([k, v]) => (
+          <div key={k} className="flex justify-between gap-3 text-body">
+            <dt className="text-slate-600">{k}</dt><dd className="tabular-nums font-medium text-right">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-3 text-caption text-slate-500">The cost is an estimate at list prices; the free tier is not charged.</p>
+    </Card>
   );
 }
 

@@ -42,6 +42,14 @@ class Settings(BaseSettings):
             if key and not key.startswith("your-") and not key.startswith("<")
         ]
 
+    # Reliability (app/services/llm_clients.py). When the main model fails on every Groq key, calls that
+    # did not ask for a model by name are answered by this one instead. Empty turns the fallback off.
+    LLM_FALLBACK_MODEL: str = "openai/gpt-oss-20b"
+    # Optional second route: Vercel AI Gateway, tried last, with the same model unless AI_GATEWAY_MODEL
+    # names another. Left empty, calls only use Groq.
+    AI_GATEWAY_API_KEY: str = ""
+    AI_GATEWAY_MODEL: str = ""
+
     # Self-hosted Interview Room
     ROOM_BASE_URL: str = "http://localhost:5173"
 

@@ -181,6 +181,22 @@ Small numbers produce low ratios by chance, so each gap gets two more tests: Fis
 
 The statistics are in `app/services/adverse_impact.py`, the counting in `app/services/fairness.py`.
 
+## Reliability
+
+An interview should not stop because one model is busy. Every model call goes through one function, `groq_chat` in `app/services/llm_clients.py`, and that function has a chain of routes:
+
+1. Every configured Groq key is tried in turn. A short rate limit is waited out once.
+2. If the main model still fails, the call is answered by a second model on Groq (`LLM_FALLBACK_MODEL`). Groq's limits are per model, so a second model usually still answers. This step is skipped for calls that ask for a model by name. The judges do that, because a different model would not be the same judge.
+3. If `AI_GATEWAY_API_KEY` is set, the call goes through Vercel AI Gateway with the same model. This route is optional and is off by default.
+
+A request that is wrong in itself (HTTP 400, 404, 413 or 422) is not sent down another route, because it would fail the same way. When every route fails, the caller gets Groq's first error, so the existing waits and retries still work.
+
+**Per-interview metrics.** Each call reports its model, route, time and tokens to `app/services/llm_metrics.py`. Calls made during an interview step (start, answer, next stage, workspace, evaluation) are saved with that interview, as one document per step. The review page shows them in a "Reliability" card: the number of calls, the typical and longest wait, the tokens and an estimated cost. The cost uses list prices and is only an estimate. The free tier is not charged.
+
+**Degradations are shown, not hidden.** The same card lists what did not go as planned: calls that failed on every route, calls answered by the fallback model, calls sent through the fallback provider, and an interview format that could not run and was replaced by the question and answer format. `GET /api/rooms/{room_id}/reliability` returns the same data for recruiters and hiring managers.
+
+**Repeated requests are safe.** A second submit of the same answer returns the current state. An answer that is still being processed is refused for 90 seconds. Evaluation runs once per interview, and "Continue" after the coding stage can be pressed twice.
+
 ## Coding tasks (for the Read, Fix and Build stages)
 
 The coding stages give the candidate a real codebase: to read (Read), with bugs to find and fix (Fix), and with a feature to build (Build). Tasks live server-side in `app/tasks/<task>/`:
@@ -591,6 +607,8 @@ Production uses `IS_PRODUCTION=true`, keeps its data in the `prod` namespace (lo
 |---|---|
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Database (server-only key); `SUPABASE_KEY` (anon) is the legacy fallback |
 | `GROQ_API_KEY` … `GROQ_API_KEY4` | LLM + speech-to-text; keys are rotated automatically if one fails |
+| `LLM_FALLBACK_MODEL` | Second Groq model used when the main one fails on every key (default `openai/gpt-oss-20b`; empty turns it off) |
+| `AI_GATEWAY_API_KEY`, `AI_GATEWAY_MODEL` | Optional last route through Vercel AI Gateway; empty by default |
 | `SMTP_SERVER`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL` | Outgoing email; without them emails are logged as "not sent" |
 | `ROOM_BASE_URL`, `PUBLIC_SITE_URL` | Public address used in interview links and job-board posts |
 | `TTS_PROVIDER`, `TTS_VOICE`, `TTS_RATE` | Interviewer voice: `browser` on Vercel (the browser speaks), `system` (macOS `say`) locally, or `groq`, `google` or `openai` with their keys. A server voice is spoken sentence by sentence, and the browser voice takes over wherever it fails |
