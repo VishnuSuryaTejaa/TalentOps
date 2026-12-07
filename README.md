@@ -489,10 +489,24 @@ supabase/migrations/     incremental schema changes
 tests/                   pytest suite (runs offline: no Supabase, Groq or email needed)
 scripts/create_user.py   create staff accounts
 scripts/run_golden_set.py   measure the evaluator against the golden set
+scripts/ui_checks.py        check frontend/src against the interface rules
 scripts/validate_task.py    prove a coding task's bugs before they're used
 scripts/bug_forge.py        make new bugs for a coding task, prove them, and calibrate their difficulty
 scripts/push_env_to_vercel.py   copy settings from .env into the Vercel project
 vercel.json              Vercel Services config (frontend + backend, /api routing)
+```
+
+## Interface rules
+
+The interface follows a small set of rules. The sizes and colours are defined in `frontend/src/index.css`, and `scripts/ui_checks.py` checks every file in `frontend/src` against them (the test suite runs it).
+
+- **Numbers.** A number on screen is always a quantity. Nothing is numbered for decoration; where the order matters, the position is written out ("Step 2", "Q3"). A count beside a label sits in a filled pill (`.count`), a score shows its scale ("3.2 / 4"), and large figures use `.stat`.
+- **Type.** Twelve sizes, from `text-micro` (11px) to `text-display-xl` (88px), and no others. Nothing people read is smaller than 11px. Inter is for everything people read and for every number, Nohemi for headings, and JetBrains Mono for machine text (code, file names, ids, clocks) and for the one capital-letter label, `.eyebrow`.
+- **Colour.** Text colours are chosen to pass WCAG 2.2 contrast (4.5:1, or 3:1 for large text). On light surfaces the lightest grey used for text is `slate-500`; on dark surfaces text is cream at full strength, 80% or 60%. Accent text on a light surface is `brand-700` or `signal-700`, and white text never sits on the bright accent. Text is never dimmed with opacity.
+- **Long pages.** A page with several sections has a section bar under the app bar. Lists show a few rows and a "Show all N" control, supporting evidence opens on request, and a side column that sticks starts below the app bar.
+
+```bash
+python scripts/ui_checks.py     # 12 checks; a failure prints the file, the line and the text
 ```
 
 ## Running locally

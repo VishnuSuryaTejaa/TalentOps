@@ -3,7 +3,12 @@
 /* ───────────────────────────────────────────────────────────────────────────
    TalentOps — "Signal" design system
    Editorial-technical. Warm paper surfaces for work, ink for focus moments.
-   Display: Nohemi · Text: Inter · Labels & data: JetBrains Mono
+
+   Three typefaces, one job each:
+     Nohemi (display)   headings only. Never numbers: its zero reads as a capital O.
+     Inter (sans)       everything people read or click, and every number (tabular figures).
+     JetBrains Mono     machine text only: code, file names, ids, keys, clocks, and the
+                        overline label (.eyebrow), the one deliberate brand detail.
    One accent (vermilion) for action; a cool blue reserved for AI/data marks.
    ─────────────────────────────────────────────────────────────────────────── */
 
@@ -15,20 +20,48 @@
   --font-display: "Nohemi", "Inter", ui-sans-serif, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
 
-  /* Warm neutrals replace Tailwind's cool slate everywhere. */
+  /* Type scale. These twelve sizes are the only ones: use text-micro … text-display-xl, never
+     text-[13px] or Tailwind's text-sm/text-xs. Nothing people read is smaller than 11px.
+       micro    11  overline labels and tiny tags (always uppercase, never a sentence)
+       caption  12  hints, metadata, table headers, badges, counts
+       ui       13  buttons, navigation, table cells, card descriptions, dense panels
+       body     14  reading text, form fields
+       title    16  card and panel titles
+       heading  20  section headings, dialog titles
+       page     28  page titles (page-lg 32 from the sm breakpoint)
+       display  40 / 56 / 72 / 88  public pages and focus moments only
+     The page and display sizes set no line-height: .display or an explicit leading-* does. */
+  --text-micro: 11px;     --text-micro--line-height: 16px;
+  --text-caption: 12px;   --text-caption--line-height: 18px;
+  --text-ui: 13px;        --text-ui--line-height: 20px;
+  --text-body: 14px;      --text-body--line-height: 22px;
+  --text-title: 16px;     --text-title--line-height: 24px;
+  --text-heading: 20px;   --text-heading--line-height: 28px;
+  --text-page: 28px;
+  --text-page-lg: 32px;
+  --text-display-s: 40px;
+  --text-display-m: 56px;
+  --text-display-l: 72px;
+  --text-display-xl: 88px;
+
+  /* Warm neutrals replace Tailwind's cool slate everywhere.
+     Text on light surfaces: 900/950 primary · 700 strong secondary · 600 secondary · 500 tertiary.
+     500 is the lightest grey allowed for text (4.99:1 on paper, 5.63:1 on white).
+     400 and lighter are for icons, borders and disabled states only. */
   --color-slate-50: #f8f7f3;
   --color-slate-100: #f0eee8;
   --color-slate-200: #e4e1d9;
   --color-slate-300: #d0ccc2;
   --color-slate-400: #a29e94;
-  --color-slate-500: #78746b;
+  --color-slate-500: #6b675f;
   --color-slate-600: #5b5850;
   --color-slate-700: #403e38;
   --color-slate-800: #282722;
   --color-slate-900: #161613;
   --color-slate-950: #0b0b0a;
 
-  /* Vermilion — the single action colour. */
+  /* Vermilion — the single action colour. 500/600 for marks, bars and focus rings; 700 and darker
+     for text on light surfaces and for filled buttons with white text (500/600 fail 4.5:1). */
   --color-brand-50: #fff3ed;
   --color-brand-100: #ffe3d5;
   --color-brand-200: #ffc5aa;
@@ -37,14 +70,18 @@
   --color-brand-500: #f45f27;
   --color-brand-600: #e14a12;
   --color-brand-700: #b8390b;
+  --color-brand-800: #962e09;
+  --color-brand-900: #762408;
 
-  /* AI / data marks (Norrvik blue). */
+  /* AI / data marks (Norrvik blue). 700 for text on light surfaces; 300 on ink. */
   --color-signal-100: #e3e9ff;
   --color-signal-300: #a9bbff;
   --color-signal-400: #7f98ff;
   --color-signal-500: #5b7cff;
   --color-signal-600: #4563e8;
+  --color-signal-700: #3346a8;
 
+  /* On ink, text is cream at three strengths only: full · /80 · /60 (6.1:1). Never lower. */
   --color-paper: #f3f1ec;
   --color-ink: #0b0b0a;
   --color-ink-2: #131311;
@@ -70,28 +107,25 @@ html, body { background: var(--color-paper); color: var(--color-slate-900); }
 body {
   font-family: var(--font-sans);
   font-size: 14px;
-  line-height: 1.55;
+  line-height: 22px;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  font-feature-settings: "cv11", "ss01", "ss03";
   text-rendering: optimizeLegibility;
 }
 #root { min-height: 100vh; }
-::selection { background: var(--color-brand-500); color: #fff; }
+::selection { background: var(--color-brand-500); color: var(--color-ink); }
 :focus-visible { outline: 2px solid var(--color-brand-500); outline-offset: 2px; border-radius: 6px; }
 * { scrollbar-width: thin; scrollbar-color: var(--color-slate-300) transparent; }
 h1, h2, h3 { text-wrap: balance; }
 p { text-wrap: pretty; }
-.tabular-nums, td, .num { font-variant-numeric: tabular-nums; }
+.tabular-nums, td, .num, .stat, .count { font-variant-numeric: tabular-nums; }
 
-/* Tables read like spec sheets: mono uppercase headers, hairline rows. */
+/* Table headers: sentence case, the same face as the cells, one step smaller. */
 table thead th {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
+  line-height: 18px;
   font-weight: 500;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-  color: var(--color-slate-500);
+  color: var(--color-slate-600);
   white-space: nowrap;
 }
 table tbody tr { transition: background-color .15s ease; }
@@ -114,30 +148,34 @@ table tbody tr { transition: background-color .15s ease; }
   .ticks::after { bottom: -5px; right: -5px; border-bottom: 1px solid; border-right: 1px solid; }
 
   /* type */
-  .eyebrow { @apply font-mono text-[10.5px] font-medium uppercase tracking-[0.14em] text-slate-500; }
+  /* The overline: a short label above or beside the thing it names. Three words at most, never a
+     sentence, never something to click, never a number. On ink add text-cream/60. */
+  .eyebrow { @apply font-mono text-micro font-medium uppercase tracking-[0.08em] text-slate-600; }
   .display { @apply font-display font-medium tracking-[-0.025em] leading-[1.02]; }
-  .label { @apply block font-mono text-[10.5px] font-medium uppercase tracking-[0.1em] text-slate-500 mb-2; }
-  .kbd { @apply inline-flex items-center rounded border border-slate-900/10 bg-slate-50 px-1.5 font-mono text-[10px] text-slate-500; }
+  /* A number shown large (a count, a score, a rate): Inter with tabular figures. */
+  .stat { @apply font-sans font-semibold tracking-[-0.02em] leading-none; }
+  /* A count beside its label (a tab, a nav link, a heading): a filled pill, never superscript. */
+  .count { @apply inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-slate-900/[0.07] font-sans text-caption font-medium leading-none tracking-normal text-slate-700; }
+  .label { @apply block text-ui font-medium text-slate-800 mb-1.5; }
+  .kbd { @apply inline-flex items-center rounded border border-slate-900/10 bg-slate-50 px-1.5 font-mono text-micro text-slate-600; }
   .link { @apply underline decoration-slate-900/20 underline-offset-[3px] transition-colors hover:decoration-brand-500; }
 
   /* buttons */
   .btn {
-    @apply relative inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[10px] px-4 h-10 text-[13px] font-medium
+    @apply relative inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[10px] px-4 h-10 text-ui font-medium
            transition-[background-color,color,border-color,box-shadow,transform] duration-200 select-none
            disabled:opacity-45 disabled:cursor-not-allowed active:translate-y-px;
   }
   .btn-primary { @apply bg-slate-950 text-cream hover:bg-slate-800; box-shadow: 0 1px 0 rgba(255,255,255,.08) inset, 0 1px 2px rgba(0,0,0,.2); }
-  .btn-accent { @apply bg-brand-600 text-white hover:bg-brand-700; box-shadow: 0 1px 0 rgba(255,255,255,.18) inset, 0 1px 2px rgba(184,57,11,.35); }
+  .btn-accent { @apply bg-brand-700 text-white hover:bg-brand-800; box-shadow: 0 1px 0 rgba(255,255,255,.18) inset, 0 1px 2px rgba(184,57,11,.35); }
   .btn-secondary { @apply bg-white text-slate-800 border border-slate-900/[0.12] hover:border-slate-900/25 hover:bg-slate-50; }
   .btn-ghost { @apply text-slate-600 hover:bg-slate-900/[0.05] hover:text-slate-900; }
   .btn-danger { @apply bg-white text-rose-700 border border-rose-700/20 hover:bg-rose-50 hover:border-rose-700/35; }
-  .btn-sm { @apply h-8 px-3 text-[12px] rounded-[8px] gap-1.5; }
-  .btn-lg { @apply h-12 px-5 text-[14px]; }
+  .btn-sm { @apply h-8 px-3 text-caption rounded-[8px] gap-1.5; }
+  .btn-lg { @apply h-12 px-5 text-body; }
 
   /* Norrvik-style split CTA: label block + arrow block */
-  .cta {
-    @apply inline-flex items-stretch h-12 font-mono text-[11.5px] uppercase tracking-[0.12em] select-none;
-  }
+  .cta { @apply inline-flex items-stretch h-12 text-body font-medium select-none; }
   .cta > span:first-child { @apply flex items-center px-5 bg-cream text-ink transition-colors; }
   .cta > span:last-child { @apply flex items-center justify-center w-12 bg-brand-500 text-white transition-[width,background-color] duration-300; }
   .cta:hover > span:last-child { @apply w-14 bg-brand-600; }
@@ -145,22 +183,22 @@ table tbody tr { transition: background-color .15s ease; }
 
   /* forms */
   .input {
-    @apply w-full rounded-[10px] border border-slate-900/[0.12] bg-white px-3.5 h-10 text-[13.5px] text-slate-900
-           placeholder:text-slate-400 transition-[border-color,box-shadow] duration-150
+    @apply w-full rounded-[10px] border border-slate-900/[0.12] bg-white px-3.5 h-10 text-body text-slate-900
+           placeholder:text-slate-500 transition-[border-color,box-shadow] duration-150
            hover:border-slate-900/25 focus:outline-none focus:border-slate-900/60 focus:ring-4 focus:ring-brand-500/12;
   }
   textarea.input { @apply h-auto py-2.5 leading-relaxed; }
   select.input {
     @apply appearance-none pr-9 bg-no-repeat;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none'%3E%3Cpath stroke='%2378746b' stroke-width='1.4' d='m1 1 4 4 4-4'/%3E%3C/svg%3E");
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none'%3E%3Cpath stroke='%236b675f' stroke-width='1.4' d='m1 1 4 4 4-4'/%3E%3C/svg%3E");
     background-position: right 14px center;
   }
   input[type="checkbox"] { accent-color: var(--color-brand-600); }
 
   /* badges */
-  .badge { @apply inline-flex items-center gap-1.5 rounded-full px-2 py-[3px] text-[11.5px] font-medium leading-none whitespace-nowrap; }
+  .badge { @apply inline-flex items-center gap-1.5 rounded-full px-2 py-[3px] text-caption font-medium leading-none whitespace-nowrap; }
   .chip {
-    @apply inline-flex items-center gap-1.5 h-7 rounded-full border border-slate-900/10 bg-white px-3 font-mono text-[10.5px] uppercase tracking-[0.08em] text-slate-600 transition-colors hover:border-slate-900/25 hover:text-slate-900;
+    @apply inline-flex items-center gap-1.5 h-7 rounded-full border border-slate-900/10 bg-white px-3 text-caption font-medium text-slate-700 transition-colors hover:border-slate-900/25 hover:text-slate-900;
   }
   .chip[aria-pressed="true"] { @apply bg-slate-950 text-cream border-slate-950; }
 

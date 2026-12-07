@@ -8,7 +8,7 @@ const LOGO = {
   linkedin: ['in', 'bg-[#0a66c2] text-white'],
   naukri: ['N', 'bg-[#275df5] text-white'],
   indeed: ['i', 'bg-[#003a9b] text-white'],
-  webhook: ['{ }', 'bg-slate-800 text-white text-xs'],
+  webhook: ['{ }', 'bg-slate-800 text-white text-caption'],
 };
 
 function ConnectModal({ board, onClose, onSaved }) {
@@ -32,16 +32,16 @@ function ConnectModal({ board, onClose, onSaved }) {
     <Modal open={!!board} onClose={onClose} title={`${board.connected ? 'Update' : 'Connect'} ${board.name}`} wide
       footer={<><button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button><button type="submit" form="conn-form" className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : board.connected ? 'Save' : 'Connect'}</button></>}>
       <form id="conn-form" onSubmit={submit} className="space-y-4">
-        <p className="text-sm text-slate-600">{board.description}</p>
+        <p className="text-body text-slate-600">{board.description}</p>
         {board.id === 'linkedin' && <Notice tone="info">Create an app at developer.linkedin.com with the "Share on LinkedIn" product (or Community Management API for company pages), then paste an OAuth access token here. Tokens usually last 60 days.</Notice>}
         {['naukri', 'indeed'].includes(board.id) && <Notice tone="info">{board.name} doesn't offer a public self-serve posting API. Use the endpoint from your {board.name} partner/ATS integration, or a Zapier, Make or n8n workflow that creates the {board.name} listing from our event.</Notice>}
         {board.fields.map(f => (
           <div key={f.key}>
-            <label className="label" htmlFor={`f-${f.key}`}>{f.label}{f.optional && <span className="font-normal text-slate-400"> (optional)</span>}</label>
-            <input id={`f-${f.key}`} className="input font-mono text-xs" type={f.secret ? 'password' : 'text'} autoComplete="off"
+            <label className="label" htmlFor={`f-${f.key}`}>{f.label}{f.optional && <span className="font-normal text-slate-500"> (optional)</span>}</label>
+            <input id={`f-${f.key}`} className="input font-mono text-caption" type={f.secret ? 'password' : 'text'} autoComplete="off"
               placeholder={f.secret && board.config?.[f.key] ? `Saved (${board.config[f.key]}). Leave blank to keep.` : (f.placeholder || '')}
               value={values[f.key] || ''} onChange={e => setValues(v => ({ ...v, [f.key]: e.target.value }))} />
-            {f.help && <p className="text-xs text-slate-500 mt-1">{f.help}</p>}
+            {f.help && <p className="text-caption text-slate-600 mt-1">{f.help}</p>}
           </div>
         ))}
         {error && <Notice tone="error">{error}</Notice>}
@@ -75,7 +75,7 @@ export default function JobBoardsPage() {
         <>
           <Card className="mb-5" bodyClassName="p-4 flex flex-col sm:flex-row sm:items-center gap-3">
             <Link2 size={18} className="text-brand-600 shrink-0" />
-            <div className="flex-1 min-w-0"><p className="text-sm font-medium text-slate-900">Your careers site</p><p className="text-xs text-slate-500 truncate">{data.careers_url}</p></div>
+            <div className="flex-1 min-w-0"><p className="text-body font-medium text-slate-900">Your careers site</p><p className="text-caption text-slate-600 truncate">{data.careers_url}</p></div>
             <CopyLinkButton url={data.careers_url} label="Copy link" />
           </Card>
           <div className="grid md:grid-cols-2 gap-4">
@@ -87,13 +87,13 @@ export default function JobBoardsPage() {
                     <span className={`w-10 h-10 rounded-lg flex items-center justify-center font-bold ${cls}`}>{mark}</span>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2"><h2 className="font-semibold text-slate-900">{b.name}</h2>{b.connected && <span className="badge bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20"><CheckCircle2 size={12} /> Connected</span>}</div>
-                      <p className="text-sm text-slate-500 mt-0.5">{b.description}</p>
+                      <p className="text-body text-slate-600 mt-0.5">{b.description}</p>
                     </div>
                   </div>
                   {b.connected && (
-                    <div className="mt-4 text-xs text-slate-500 space-y-1">
+                    <div className="mt-4 text-caption text-slate-600 space-y-1">
                       <p>Connected by {b.connected_by} · {formatDateTime(b.connected_at)}</p>
-                      <label className="flex items-center gap-2 text-sm text-slate-700 pt-1">
+                      <label className="flex items-center gap-2 text-body text-slate-700 pt-1">
                         <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-brand-600" checked={b.auto_post} disabled={busy === b.id}
                           onChange={e => act(b, () => api(`/api/integrations/${b.id}`, { method: 'PATCH', body: { auto_post: e.target.checked } }))} />
                         Post new jobs here automatically

@@ -33,7 +33,7 @@ export function NewRequestModal({ open, onClose, onCreated }) {
     <Modal open={open} onClose={onClose} title="New hiring request" wide
       footer={<><button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button><button type="submit" form="req-form" className="btn btn-primary" disabled={busy}>{busy ? 'Sending…' : 'Send to recruiting'}</button></>}>
       <form id="req-form" onSubmit={submit} className="space-y-4">
-        <p className="text-sm text-slate-500">This becomes a task for recruiting: they'll write and post the job, then bring you interviewed candidates to decide on.</p>
+        <p className="text-body text-slate-600">This becomes a task for recruiting: they'll write and post the job, then bring you interviewed candidates to decide on.</p>
         <div><label className="label" htmlFor="r-title">Hire for *</label><input id="r-title" className="input" placeholder="e.g. Senior Backend Engineer" value={form.title} onChange={set('title')} autoFocus /></div>
         <div className="grid sm:grid-cols-3 gap-4">
           <div><label className="label" htmlFor="r-dept">Team</label><input id="r-dept" className="input" placeholder="Engineering" value={form.department} onChange={set('department')} /></div>
@@ -70,19 +70,19 @@ function KitLine({ job }) {
   const kit = job.kit;
   const to = `/manager/jobs/${job.id}/kit`;
   if (!kit) {
-    return <p className="mt-2 text-xs text-slate-500">Interview kit: not drafted yet. <Link to={to} className="text-brand-700 font-medium">Draft it now</Link></p>;
+    return <p className="mt-2 text-caption text-slate-600">Interview kit: not drafted yet. <Link to={to} className="text-brand-700 font-medium">Draft it now</Link></p>;
   }
   if (kit.status === 'draft') {
     return (
-      <p className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+      <p className="mt-2 flex flex-wrap items-center gap-2 text-caption">
         <Pill tone="amber" pulse>Interview kit v{kit.version} needs your approval</Pill>
         <Link to={to} className="btn btn-secondary btn-sm"><ShieldCheck size={13} /> Review kit</Link>
-        {kit.approved_version && <span className="text-slate-400">Interviews use v{kit.approved_version} until then.</span>}
+        {kit.approved_version && <span className="text-slate-500">Interviews use v{kit.approved_version} until then.</span>}
       </p>
     );
   }
   return (
-    <p className="mt-2 text-xs text-slate-500 flex flex-wrap items-center gap-2">
+    <p className="mt-2 text-caption text-slate-600 flex flex-wrap items-center gap-2">
       <Pill tone="emerald">Interview kit v{kit.version} approved</Pill>
       <span>{kit.questions} questions · {kit.competencies} competencies</span>
       <Link to={to} className="text-brand-700 font-medium">View</Link>
@@ -119,16 +119,16 @@ export default function HiringRequestsPage() {
                     <RequestStatusBadge status={r.status} />
                     {r.priority !== 'normal' && <PriorityBadge priority={r.priority} />}
                   </div>
-                  <p className="text-sm text-slate-500 mt-0.5">
+                  <p className="text-body text-slate-600 mt-0.5">
                     {[r.department, r.location, r.workplace, `${r.headcount} opening${r.headcount > 1 ? 's' : ''}`].filter(Boolean).join(' · ')}
                   </p>
-                  <p className="text-xs text-slate-400 mt-1">
+                  <p className="text-caption text-slate-500 mt-1">
                     Raised {formatDateTime(r.created_at)} · {r.assigned_to ? `Recruiter: ${r.assigned_to.name}` : 'Waiting for a recruiter'}
                     {r.target_date && ` · Fill by ${r.target_date}`}
                   </p>
                   {r.job && <KitLine job={r.job} />}
                 </div>
-                <div className="flex items-center gap-4 text-sm">
+                <div className="flex items-center gap-4 text-body">
                   {r.job && <span className="text-slate-600"><span className="font-semibold tabular-nums text-slate-900">{r.applications}</span> applicants{r.hired ? `, ${r.hired} hired` : ''}</span>}
                   {r.job?.status === 'published' && <a className="btn btn-ghost btn-sm" href={`/careers/${r.job.slug}`} target="_blank" rel="noreferrer"><ExternalLink size={14} /> Job post</a>}
                   {['open', 'in_progress', 'posted'].includes(r.status) && <>

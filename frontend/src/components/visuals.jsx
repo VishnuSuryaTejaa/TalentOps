@@ -150,15 +150,12 @@ export function Constellation({ className = '', points = 1400, flags = [], tone 
   return <canvas ref={ref} className={`block w-full h-full touch-none cursor-grab active:cursor-grabbing ${className}`} aria-hidden="true" />;
 }
 
-/** Vertical ruler with numbered ticks, like a technical drawing margin. */
-export function Ruler({ count = 14, className = '', start = 0 }) {
+/** Vertical ruler: tick marks only (every other one longer), like a technical drawing margin. */
+export function Ruler({ count = 14, className = '' }) {
   return (
-    <div className={`pointer-events-none select-none flex flex-col justify-between font-mono text-[9px] ${className}`} aria-hidden="true">
+    <div className={`pointer-events-none select-none flex flex-col justify-between ${className}`} aria-hidden="true">
       {Array.from({ length: count }, (_, i) => (
-        <div key={i} className="flex items-center gap-1.5">
-          <span className="w-2.5 h-px bg-current opacity-40" />
-          {i % 2 === 0 && <span className="opacity-50">{String(start + i).padStart(2, '0')}</span>}
-        </div>
+        <span key={i} className={`block h-px bg-current opacity-40 ${i % 2 === 0 ? 'w-4' : 'w-2.5'}`} />
       ))}
     </div>
   );
@@ -218,12 +215,6 @@ export function LiveClock({ className = '', withZone = true }) {
   const zone = withZone ? Intl.DateTimeFormat(undefined, { timeZoneName: 'short' }).formatToParts(now).find(p => p.type === 'timeZoneName')?.value : '';
   return <span className={`font-mono tabular-nums ${className}`}>{now.toLocaleTimeString(undefined, { hour12: false })}{zone ? ` ${zone}` : ''}</span>;
 }
-
-/** Superscript index like "Platform⁰²" used in nav and section labels. */
-export const Sup = ({ children, className = '' }) => <sup className={`font-mono text-[0.62em] font-normal tracking-normal opacity-60 ml-0.5 ${className}`}>{children}</sup>;
-
-/** Two-digit index: 1 → "01". */
-export const idx = (n) => String(n).padStart(2, '0');
 
 /** Square brand mark: an ink tile with a signal notch. */
 export function BrandMark({ size = 28, tone = 'dark' }) {

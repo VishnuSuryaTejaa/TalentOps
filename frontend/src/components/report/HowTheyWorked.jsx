@@ -17,19 +17,19 @@ const FEATURE_ITEM = { ...ITEM, done: 'accepted', timed_out: 'the time ran out' 
 function Section({ icon: Icon, title, children }) {
   return (
     <div className="mt-4 border-t border-slate-900/[0.07] pt-3">
-      <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500 flex items-center gap-1.5"><Icon size={12} className="text-brand-500" /> {title}</p>
+      <p className="eyebrow flex items-center gap-1.5"><Icon size={12} className="text-brand-500" /> {title}</p>
       <div className="mt-1.5">{children}</div>
     </div>
   );
 }
 
 function Fact({ children }) {
-  return <li className="flex gap-2 leading-relaxed"><span className="text-slate-400">·</span><span className="min-w-0">{children}</span></li>;
+  return <li className="flex gap-2 leading-relaxed"><span className="text-slate-500">·</span><span className="min-w-0">{children}</span></li>;
 }
 
 function runResult(r) {
   if (r.kind === 'tests') {
-    return <>{r.timed_out ? 'Timed out' : `${r.passed} of ${r.total} passed`}{r.failing?.length ? <> · failing: <span className="font-mono text-[11.5px]">{r.failing.join(', ')}</span></> : null}</>;
+    return <>{r.timed_out ? 'Timed out' : `${r.passed} of ${r.total} passed`}{r.failing?.length ? <> · failing: <span className="font-mono text-caption">{r.failing.join(', ')}</span></> : null}</>;
   }
   if (r.feature != null) {
     if (r.accepted) return <span className="text-emerald-700">Accepted</span>;
@@ -52,12 +52,12 @@ function RunsTable({ worked, base }) {
     ...(f?.first_plan_ms ? [{ at: f.first_plan_ms, what: 'Wrote a plan', result: `${mins(f.first_plan_min) || 'right'} after the feature opened${f.plans > 1 ? `, revised ${times(f.plans - 1)} later` : ''}` }] : []),
     ...(worked.runs || []).map(r => ({ at: r.at_ms, what: r.kind === 'tests' ? 'Ran the tests' : r.feature != null ? 'Submitted the feature' : `Submitted ticket ${r.ticket}`, result: runResult(r) })),
   ].sort((a, b) => a.at - b.at);
-  if (!(worked.runs || []).length) return <p className="text-[12.5px] text-slate-600">They never ran the tests or submitted anything.</p>;
+  if (!(worked.runs || []).length) return <p className="text-ui text-slate-600">They never ran the tests or submitted anything.</p>;
   return (
     <div className="overflow-x-auto">
-      <table className="w-full text-[12.5px]">
+      <table className="w-full text-ui">
         <thead>
-          <tr className="text-left text-[10.5px] uppercase tracking-[0.08em] text-slate-400">
+          <tr className="text-left">
             <th className="font-medium pb-1 pr-3 w-[86px]">When</th><th className="font-medium pb-1 pr-3">What</th><th className="font-medium pb-1">Result</th>
           </tr>
         </thead>
@@ -99,7 +99,7 @@ function Testing({ worked, base }) {
   else if (t.before_changing === false) out.push(<Fact key="first">First ran the tests after they’d started changing the code {at(t.first_run_ms)}</Fact>);
   const r = t.reproduced;
   if (r) {
-    const names = <span className="font-mono text-[11.5px]">{r.tests.join(', ')}</span>;
+    const names = <span className="font-mono text-caption">{r.tests.join(', ')}</span>;
     out.push(r.passed_ms
       ? <Fact key="repro">Reproduced the bug with a test of their own first: {names} failed {at(r.failed_ms)} and passed after their change {at(r.passed_ms)}</Fact>
       : <Fact key="repro">Their test {names} failed {at(r.failed_ms)} and didn’t pass in a later run.</Fact>);
@@ -108,19 +108,19 @@ function Testing({ worked, base }) {
   if (f?.tested) out.push(<Fact key="final">Their final code is exactly what they last {f.by === 'submit' ? 'submitted' : 'tested'} {at(f.at_ms)}</Fact>);
   else if (f && f.at_ms) out.push(<Fact key="final">Changed the code after their last run {at(f.at_ms, 'last run')}, so the final code wasn’t run before the end.</Fact>);
   else if (f) out.push(<Fact key="final">Never ran their final code.</Fact>);
-  return <ul className="space-y-1 text-[12.5px] text-slate-700">{out}</ul>;
+  return <ul className="space-y-1 text-ui text-slate-700">{out}</ul>;
 }
 
 function Assistant({ worked, base, summary, rated }) {
   const a = worked.assistant || {};
   const at = (moment, label) => <ReplayLink base={base} moment={moment} t0={worked.began_ms} label={label} />;
-  if (a.mode === 'off') return <p className="text-[12.5px] text-slate-600">No AI assistant in this exercise.</p>;
+  if (a.mode === 'off') return <p className="text-ui text-slate-600">No AI assistant in this exercise.</p>;
   const hyps = latestHypotheses(summary);
   const decided = [a.applied && `applied ${a.applied}`, a.dismissed && `dismissed ${a.dismissed}`,
     a.undecided && `didn’t decide on ${a.undecided}`, a.stale && `${a.stale} no longer matched their file`].filter(Boolean);
   return (
     <>
-      <ul className="space-y-1 text-[12.5px] text-slate-700">
+      <ul className="space-y-1 text-ui text-slate-700">
         <Fact>{a.mode === 'pair' ? 'Pair' : 'Explain'} mode · {a.asked ? <>asked it {times(a.asked)}{summary?.max_messages ? ` (of ${summary.max_messages} messages)` : ''}, first {at({ at: a.first_ask_ms })}</> : 'they didn’t use it'}</Fact>
         {a.asked > 0 && (
           <Fact>Exchanges: <span className="inline-flex flex-wrap gap-1 align-middle">{(a.exchanges || []).map(ex => (
@@ -139,11 +139,11 @@ function Assistant({ worked, base, summary, rated }) {
         )}
       </ul>
       {hyps.length > 0 && (
-        <ul className="mt-2 space-y-1 text-[12.5px] text-slate-700">
-          {hyps.map(h => <li key={h.ticket}><span className="font-mono text-[11px] text-slate-400 mr-1.5">T{h.ticket}</span>“{h.text}”{h.revised ? <span className="text-slate-400"> (revised {h.revised === 1 ? 'once' : `${h.revised} times`})</span> : null}</li>)}
+        <ul className="mt-2 space-y-1 text-ui text-slate-700">
+          {hyps.map(h => <li key={h.ticket}><span className="font-mono text-micro text-slate-500 mr-1.5">T{h.ticket}</span>“{h.text}”{h.revised ? <span className="text-slate-500"> (revised {h.revised === 1 ? 'once' : `${h.revised} times`})</span> : null}</li>)}
         </ul>
       )}
-      <p className="mt-2 text-[11.5px] text-slate-400">
+      <p className="mt-2 text-caption text-slate-500">
         {rated?.rating != null ? `Judgment with AI: ${Number(rated.rating).toFixed(Number.isInteger(Number(rated.rating)) ? 0 : 1)}/4, rated from their answers about it in Defend (see Competencies). ` : 'Judgment with AI isn’t rated in this interview. '}
         These are facts from the log, not a rating.
       </p>
@@ -159,14 +159,14 @@ function PastesAndPauses({ worked, base }) {
   const from = p.sources ? Object.entries(SOURCES).filter(([k]) => p.sources[k]).map(([k, text]) => `${p.sources[k]} ${text}`) : null;
   const at = (moment, label) => <ReplayLink base={base} moment={moment} t0={worked.began_ms} label={label} />;
   return (
-    <ul className="space-y-1 text-[12.5px] text-slate-700">
+    <ul className="space-y-1 text-ui text-slate-700">
       <Fact>{p.count ? <>Pasted into the editor {times(p.count)}, {n(p.chars, 'character')} in all; the largest, {n(p.largest.lines, 'line')} into {p.largest.path} {at({ at: p.largest.at_ms, file: p.largest.path })}.{' '}
-        {from ? (from.length > 0 && <span className="text-slate-500">{from.join(', ')}.</span>) : <span className="text-slate-400">Copying within their own files counts too.</span>}</>
+        {from ? (from.length > 0 && <span className="text-slate-600">{from.join(', ')}.</span>) : <span className="text-slate-500">Copying within their own files counts too.</span>}</>
         : 'No pastes into the editor.'}</Fact>
       <Fact>{q.count ? <>{n(q.count, 'pause')} of {q.threshold_min}+ minutes with nothing recorded, {mins(q.minutes)} in all:{' '}
         <span className="inline-flex flex-wrap gap-1 align-middle">{q.gaps.map(g => (
           <span key={g.from_ms} title={g.hidden_min ? `The tab was hidden for ${mins(g.hidden_min)} of it` : undefined}>{at({ at: g.from_ms }, `${mins(g.minutes)}${g.hidden_min ? ', tab hidden' : ''}`)}</span>))}</span>
-        {' '}<span className="text-slate-400">Reading code isn’t recorded, so a pause may be reading.</span></>
+        {' '}<span className="text-slate-500">Reading code isn’t recorded, so a pause may be reading.</span></>
         : `No pauses of ${q.threshold_min || 2}+ minutes.`}</Fact>
     </ul>
   );
@@ -182,7 +182,7 @@ export default function HowTheyWorked({ worked, base, assistant, rated }) {
         <RunsTable worked={worked} base={base} />
       </Section>
       <Section icon={Timer} title={worked.feature ? 'Time per ticket and on the feature' : 'Time per ticket'}>
-        <ul className="space-y-0.5 text-[12.5px] text-slate-700">
+        <ul className="space-y-0.5 text-ui text-slate-700">
           {(worked.tickets || []).map(t => <Fact key={t.n}>{ticketLine(t)}</Fact>)}
           {worked.feature && <Fact key="feature">{featureLine(worked.feature)}</Fact>}
         </ul>

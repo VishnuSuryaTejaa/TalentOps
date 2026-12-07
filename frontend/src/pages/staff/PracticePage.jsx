@@ -20,10 +20,10 @@ function PracticeDefend({ pid }) {
   }, [pid]);
   return (
     <div className="sm:col-span-2 border-t border-white/[0.08] pt-5 text-left">
-      <p className="mb-2 font-mono text-[10px] uppercase tracking-[0.14em] text-cream/40">What the interviewer would ask about this work</p>
+      <p className="mb-2 text-caption text-cream/60">What the interviewer would ask about this work</p>
       {plan === undefined
-        ? <p className="inline-flex items-center gap-2 text-[13px] text-cream/60"><Loader2 size={14} className="animate-spin" /> Planning questions from the record of this run…</p>
-        : plan.failed ? <p className="text-[13px] text-rose-300">{plan.error}</p> : <DefendQuestions plan={plan} dark replayBase={`/practice/${pid}/replay`} />}
+        ? <p className="inline-flex items-center gap-2 text-ui text-cream/60"><Loader2 size={14} className="animate-spin" /> Planning questions from the record of this run…</p>
+        : plan.failed ? <p className="text-ui text-rose-300">{plan.error}</p> : <DefendQuestions plan={plan} dark replayBase={`/practice/${pid}/replay`} />}
     </div>
   );
 }
@@ -39,14 +39,14 @@ function PracticeResults({ pid }) {
     return () => { alive = false; };
   }, [pid]);
   if (res === undefined) {
-    return <p className="inline-flex items-center gap-2 text-[13px] text-cream/60"><Loader2 size={14} className="animate-spin" /> Grading the final code in a fresh sandbox with the hidden tests…</p>;
+    return <p className="inline-flex items-center gap-2 text-ui text-cream/60"><Loader2 size={14} className="animate-spin" /> Grading the final code in a fresh sandbox with the hidden tests…</p>;
   }
-  if (res.error) return <p className="text-[13px] text-rose-300">{res.error}</p>;
+  if (res.error) return <p className="text-ui text-rose-300">{res.error}</p>;
   return (
     <div className="grid gap-6 sm:grid-cols-2 border-t border-white/[0.08] pt-5">
       <GradingSummary grading={res.grading} dark />
       <div>
-        <p className="mb-2 text-left font-mono text-[10px] uppercase tracking-[0.14em] text-cream/40">What an interview would score</p>
+        <p className="mb-2 text-left text-caption text-cream/60">What an interview would score</p>
         <MeasuredRatings ratings={res.ratings} dark />
       </div>
       <PracticeDefend pid={pid} />
@@ -72,16 +72,16 @@ export default function PracticePage({ pid }) {
     <div className="h-screen flex flex-col bg-ink text-cream">
       <header className="flex items-center gap-3 px-4 h-12 border-b border-white/[0.07] shrink-0">
         <BrandMark size={22} />
-        <span className="font-display text-[14px] font-medium">TalentOps</span>
-        <span className="hidden sm:inline font-mono text-[10px] uppercase tracking-[0.14em] text-cream/40">/ Practice run · what a candidate sees</span>
+        <span className="font-display text-body font-medium">TalentOps</span>
+        <span className="hidden sm:inline text-caption text-cream/60">/ Practice run · what a candidate sees</span>
         <button type="button" onClick={close} disabled={closing}
-          className="ml-auto h-8 px-3 inline-flex items-center gap-1.5 border border-white/15 hover:border-white/35 font-mono text-[10.5px] uppercase tracking-[0.12em] disabled:opacity-40">
+          className="ml-auto h-8 px-3 inline-flex items-center gap-1.5 border border-white/15 hover:border-white/35 text-caption font-medium disabled:opacity-40">
           <ArrowLeft size={13} /> Close practice
         </button>
       </header>
       <WorkspaceView client={client} endedLabel="Practice finished." endedDetails={<PracticeResults pid={pid} />}
         endedActions={<button type="button" onClick={() => navigate(`/practice/${pid}/replay`)}
-          className="h-9 px-4 inline-flex items-center gap-2 bg-brand-500 hover:bg-brand-400 text-white font-mono text-[11px] uppercase tracking-[0.12em]">
+          className="h-9 px-4 inline-flex items-center gap-2 bg-brand-500 hover:bg-brand-400 text-ink text-ui font-medium">
           <Play size={13} /> Watch the replay</button>} />
     </div>
   );

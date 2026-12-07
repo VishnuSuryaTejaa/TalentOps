@@ -22,8 +22,8 @@ function HiringRequestsCard() {
         <ul className="divide-y divide-slate-100">
           {active.slice(0, 5).map(r => (
             <li key={r.id} className="flex items-center gap-3 px-5 py-3">
-              <div className="flex-1 min-w-0"><p className="font-medium text-slate-900 truncate">{r.title}</p><p className="text-xs text-slate-500">{r.assigned_to ? r.assigned_to.name : 'Waiting for a recruiter'} · raised {relativeTime(r.created_at)}</p></div>
-              {r.job && <span className="text-sm text-slate-600 tabular-nums">{r.applications} applicants</span>}
+              <div className="flex-1 min-w-0"><p className="font-medium text-slate-900 truncate">{r.title}</p><p className="text-caption text-slate-600">{r.assigned_to ? r.assigned_to.name : 'Waiting for a recruiter'} · raised {relativeTime(r.created_at)}</p></div>
+              {r.job && <span className="text-body text-slate-600 tabular-nums">{r.applications} applicants</span>}
               <RequestStatusBadge status={r.status} />
             </li>
           ))}
@@ -59,7 +59,7 @@ export default function ManagerOverview() {
       <PageHeader title={`Welcome back, ${user.name.split(' ')[0]}`} description="Review completed AI interviews and record your hiring decisions."
         actions={queue.length > 0 && <button type="button" className="btn btn-primary" onClick={() => navigate(`/manager/review/${queue[0].room_id}`)}>Start reviewing <ArrowRight size={16} /></button>} />
 
-      <InkStrip caption="Fig. 01 / Decisions" items={[
+      <InkStrip caption="Decisions" items={[
         { label: 'Awaiting you', value: summary.counts.awaiting_decision, hint: 'Completed interviews to review', onClick: () => navigate('/manager/interviews') },
         { label: 'Hired / advanced', value: (d.hire || 0) + (d.advance || 0), hint: 'Moved forward' },
         { label: 'On hold', value: d.hold || 0, hint: 'Parked for now' },
@@ -76,14 +76,14 @@ export default function ManagerOverview() {
                 <li key={iv.room_id}>
                   <Link to={`/manager/review/${iv.room_id}`} className="flex items-center gap-4 px-5 py-3.5 hover:bg-slate-50">
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium text-slate-900 truncate">{iv.candidate_name}</p>
-                      <p className="text-xs text-slate-500 truncate">{iv.role_title} · interviewed {relativeTime(iv.ended_at || iv.slot_iso)} · {iv.questions_answered || 0} answers</p>
+                      <p className="text-body font-medium text-slate-900 truncate">{iv.candidate_name}</p>
+                      <p className="text-caption text-slate-600 truncate">{iv.role_title} · interviewed {relativeTime(iv.ended_at || iv.slot_iso)} · {iv.questions_answered || 0} answers</p>
                     </div>
                     <div className="hidden sm:flex items-center gap-2">
-                      {iv.ai_recommendation ? <RecommendationBadge value={iv.ai_recommendation} /> : <span className="text-xs text-slate-400">Evaluating…</span>}
-                      {iv.ai_score != null && <span className="text-sm font-semibold tabular-nums text-slate-700 w-12 text-right">{iv.ai_score}</span>}
+                      {iv.ai_recommendation ? <RecommendationBadge value={iv.ai_recommendation} /> : <span className="text-caption text-slate-500">Evaluating…</span>}
+                      {iv.ai_score != null && <span className="text-body font-semibold tabular-nums text-slate-700 w-16 text-right">{iv.ai_score}<span className="font-normal text-slate-500">/100</span></span>}
                     </div>
-                    <ArrowRight size={16} className="text-slate-400" />
+                    <ArrowRight size={16} className="text-slate-500" />
                   </Link>
                 </li>
               ))}
@@ -99,8 +99,8 @@ export default function ManagerOverview() {
                   <li key={iv.room_id}>
                     <Link to={`/manager/review/${iv.room_id}`} className="flex items-center gap-3 px-5 py-3 hover:bg-slate-50">
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium text-slate-900 truncate">{iv.candidate_name}</p>
-                        <p className="text-xs text-slate-500 truncate">{relativeTime(iv.decision.decided_at)}</p>
+                        <p className="text-body font-medium text-slate-900 truncate">{iv.candidate_name}</p>
+                        <p className="text-caption text-slate-600 truncate">{relativeTime(iv.decision.decided_at)}</p>
                       </div>
                       <DecisionBadge decision={iv.decision.decision} />
                     </Link>
@@ -116,8 +116,8 @@ export default function ManagerOverview() {
                 {summary.upcoming.slice(0, 5).map(iv => (
                   <li key={iv.room_id} className="flex items-center gap-3 px-5 py-3">
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium text-slate-900 truncate">{iv.candidate_name}</p>
-                      <p className="text-xs text-slate-500 truncate">{formatDateTime(iv.slot_iso)}</p>
+                      <p className="text-body font-medium text-slate-900 truncate">{iv.candidate_name}</p>
+                      <p className="text-caption text-slate-600 truncate">{formatDateTime(iv.slot_iso)}</p>
                     </div>
                     <StatusBadge status={iv.status} />
                     <ObserveLink iv={iv} />

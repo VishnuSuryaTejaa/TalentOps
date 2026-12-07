@@ -43,20 +43,20 @@ function Items({ flag, replayBase, t0, onShowAnswer }) {
     <>
       <ul className="mt-2 space-y-1">
         {flag.items.map((item, i) => (
-          <li key={i} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-slate-700">
+          <li key={i} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ui text-slate-700">
             {(flag.stage === 'fix' || flag.stage === 'build') && item.at_ms != null && replayBase
               ? <ReplayLink base={replayBase} moment={{ at: item.at_ms, ...(item.file ? { file: item.file } : {}) }} t0={t0} label={item.text} />
               : <span>{item.text}</span>}
             {item.turn != null && (
-              <span className="inline-flex items-center gap-1 text-[11.5px] text-slate-500">{item.answer ? 'the answer' : 'question on screen'} <AnswerChip turn={item.turn} onShow={onShowAnswer} /></span>
+              <span className="inline-flex items-center gap-1 text-caption text-slate-600">{item.answer ? 'the answer' : 'question on screen'} <AnswerChip turn={item.turn} onShow={onShowAnswer} /></span>
             )}
           </li>
         ))}
-        {flag.more > 0 && <li className="text-[12px] text-slate-500">and {flag.more} more</li>}
+        {flag.more > 0 && <li className="text-caption text-slate-600">and {flag.more} more</li>}
       </ul>
       {section && (
         <button type="button" onClick={() => document.getElementById(section)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-          className="mt-1.5 text-[12px] text-brand-700 hover:underline underline-offset-2">Read the Defend answers</button>
+          className="mt-1.5 text-caption text-brand-700 hover:underline underline-offset-2">Read the Defend answers</button>
       )}
     </>
   );
@@ -67,12 +67,12 @@ function Decision({ flag, busy, onDecide }) {
   const r = flag.review;
   if (flag.status !== 'open') {
     return (
-      <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-slate-600">
+      <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-caption text-slate-600">
         <span className={`inline-flex items-center gap-1 font-medium ${flag.status === 'cleared' ? 'text-emerald-700' : 'text-rose-700'}`}>
           {flag.status === 'cleared' ? <ShieldCheck size={13} /> : <ShieldAlert size={13} />}Marked {DECIDED[flag.status]}
         </span>
         <span>by {r?.by?.name || 'a reviewer'}{r?.by?.role ? ` (${ROLE[r.by.role] || r.by.role})` : ''}{r?.at ? `, ${relativeTime(r.at)}` : ''}</span>
-        {r?.note && <span className="text-slate-500">“{r.note}”</span>}
+        {r?.note && <span className="text-slate-600">“{r.note}”</span>}
         <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => onDecide('open', '')}><Undo2 size={12} /> Undo</button>
       </div>
     );
@@ -80,10 +80,10 @@ function Decision({ flag, busy, onDecide }) {
   return (
     <div className="mt-3">
       {r?.stale && (
-        <p className="mb-2 text-[12px] text-amber-800">{r.by?.name || 'A reviewer'} marked this {DECIDED[r.decision] || r.decision}, but the flag has changed since, so it needs a decision again.</p>
+        <p className="mb-2 text-caption text-amber-800">{r.by?.name || 'A reviewer'} marked this {DECIDED[r.decision] || r.decision}, but the flag has changed since, so it needs a decision again.</p>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        <input className="input h-8 text-[12.5px] flex-1 min-w-[200px]" value={note} maxLength={500} onChange={e => setNote(e.target.value)}
+        <input className="input h-8 text-ui flex-1 min-w-[200px]" value={note} maxLength={500} onChange={e => setNote(e.target.value)}
           placeholder="What you checked (optional)" aria-label={`Note on: ${flag.title}`} />
         <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => onDecide('cleared', note)}>Not a concern</button>
         <button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={() => onDecide('confirmed', note)}>A concern</button>
@@ -109,21 +109,21 @@ export default function IntegrityPanel({ roomId, report, onChange, onShowAnswer 
   return (
     <Card id="integrity" title="Integrity" bodyClassName="p-0"
       description="What the interview page and the editor noted. A flag never changes the rating; a medium or high one waits for a person to decide."
-      actions={<span className={`font-mono text-[10px] uppercase tracking-[0.1em] whitespace-nowrap ${s.open ? 'text-amber-700' : 'text-slate-500'}`}>{report.live ? 'Live · ' : ''}{status}</span>}>
-      {flags.length === 0 && <p className="px-5 py-4 text-[13px] text-slate-600">Nothing was flagged.</p>}
+      actions={<span className={`text-caption whitespace-nowrap ${s.open ? 'text-amber-700' : 'text-slate-600'}`}>{report.live ? 'Live · ' : ''}{status}</span>}>
+      {flags.length === 0 && <p className="px-5 py-4 text-ui text-slate-600">Nothing was flagged.</p>}
       {flags.map(f => (
         <div key={f.id} id={`integrity-${f.id}`} className="px-5 py-4 border-t border-slate-100 first:border-t-0">
-          <p className="flex flex-wrap items-center gap-2 text-[13.5px] font-medium text-slate-900">
-            <span className={`font-mono text-[9.5px] uppercase tracking-[0.1em] px-1.5 py-[1px] rounded border ${SEVERITY[f.severity]}`}>{f.severity}</span>
+          <p className="flex flex-wrap items-center gap-2 text-ui font-medium text-slate-900">
+            <span className={`eyebrow px-1.5 py-[1px] rounded border ${SEVERITY[f.severity]}`}>{f.severity}</span>
             {f.title}
           </p>
-          <p className="mt-1 text-[12.5px] text-slate-700">{f.summary}. <span className="text-slate-500">{f.detail}</span></p>
+          <p className="mt-1 text-ui text-slate-700">{f.summary}. <span className="text-slate-600">{f.detail}</span></p>
           <Items flag={f} replayBase={`/manager/review/${roomId}/replay`} t0={report.fix_began_ms} onShowAnswer={onShowAnswer} />
           <Decision flag={f} busy={busy === f.id} onDecide={(decision, note) => decide(f, decision, note)} />
         </div>
       ))}
-      {error && <p className="px-5 py-2 border-t border-slate-100 text-[12px] text-rose-700">{error}</p>}
-      <p className="px-5 py-3 border-t hairline text-[11.5px] leading-relaxed text-slate-500">
+      {error && <p className="px-5 py-2 border-t border-slate-100 text-caption text-rose-700">{error}</p>}
+      <p className="px-5 py-3 border-t hairline text-caption leading-relaxed text-slate-600">
         Checked: {checkedParts(report.checks).join(' · ')}. Not checked: a camera, or answers read from somewhere else.
       </p>
     </Card>
@@ -136,16 +136,16 @@ export function IntegrityLive({ report }) {
   const flags = report.flags || [];
   return (
     <div className="mt-5 border-t border-white/[0.08] pt-4">
-      <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-cream/40 flex flex-wrap gap-x-3">
+      <p className="eyebrow text-cream/60 flex flex-wrap gap-x-3">
         <span>Integrity</span>
-        <span className="normal-case tracking-normal font-sans text-[11.5px] text-cream/45">{flags.length ? 'Flags go to the report for a person to decide on.' : 'Nothing noted so far.'}</span>
+        <span className="normal-case font-normal tracking-normal font-sans text-caption text-cream/60">{flags.length ? 'Flags go to the report for a person to decide on.' : 'Nothing noted so far.'}</span>
       </p>
       {flags.length > 0 && (
         <ul className="mt-2.5 space-y-1.5">
           {flags.map(f => (
-            <li key={f.id} className="grid grid-cols-[52px_1fr] gap-2 text-[12.5px] items-start">
-              <span className={`font-mono text-[9.5px] uppercase tracking-[0.1em] pt-[3px] ${f.severity === 'high' ? 'text-rose-300' : f.severity === 'medium' ? 'text-amber-300' : 'text-cream/40'}`}>{f.severity}</span>
-              <span className="text-cream/75">{f.title}<span className="block text-[11.5px] text-cream/45 mt-0.5">{f.summary}</span></span>
+            <li key={f.id} className="grid grid-cols-[52px_1fr] gap-2 text-ui items-start">
+              <span className={`eyebrow pt-[3px] ${f.severity === 'high' ? 'text-rose-300' : f.severity === 'medium' ? 'text-amber-300' : 'text-cream/60'}`}>{f.severity}</span>
+              <span className="text-cream/80">{f.title}<span className="block text-caption text-cream/60 mt-0.5">{f.summary}</span></span>
             </li>
           ))}
         </ul>

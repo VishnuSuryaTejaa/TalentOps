@@ -67,7 +67,7 @@ export function FullscreenGate({ record, active, children }) {
   return (
     <div className="relative flex-1 min-h-0 flex flex-col">
       {refused && active && (
-        <p className="shrink-0 px-4 py-1.5 border-b border-amber-400/20 bg-amber-500/[0.08] text-[12px] text-amber-200/90">
+        <p className="shrink-0 px-4 py-1.5 border-b border-amber-400/20 bg-amber-500/[0.08] text-caption text-amber-200/90">
           Your browser didn't allow full screen, so the exercise runs in this window. The hiring team will see that.
         </p>
       )}
@@ -77,10 +77,10 @@ export function FullscreenGate({ record, active, children }) {
           className="absolute inset-0 z-30 flex items-center justify-center p-6 bg-ink/[0.97]">
           <div className="max-w-[440px] text-center animate-fade-up">
             <Maximize2 size={30} strokeWidth={1.5} className="mx-auto text-signal-300" />
-            <h2 id="fullscreen-title" className="display text-[30px] mt-5">
+            <h2 id="fullscreen-title" className="display text-page mt-5">
               {entered ? 'You left full screen.' : 'The coding exercise runs in full screen.'}
             </h2>
-            <p className="mt-4 text-[14px] leading-relaxed text-cream/60">
+            <p className="mt-4 text-body leading-relaxed text-cream/60">
               {entered
                 ? 'Your code stays covered until you return. The timer keeps running, and the hiring team sees how long you were out of full screen.'
                 : 'Out of full screen your code is covered, and the hiring team sees how long you were out of it. The timer keeps running either way.'}
@@ -88,7 +88,7 @@ export function FullscreenGate({ record, active, children }) {
             <button type="button" onClick={enter} disabled={busy} autoFocus className="cta mt-8 w-full disabled:opacity-50">
               <span className="flex-1">{entered ? 'Return to full screen' : 'Enter full screen'}</span><span><Maximize2 size={15} /></span>
             </button>
-            {escHeld && <p className="mt-4 text-[12px] text-cream/40">Esc is kept for the editor. Press and hold Esc to leave full screen.</p>}
+            {escHeld && <p className="mt-4 text-caption text-cream/60">Esc is kept for the editor. Press and hold Esc to leave full screen.</p>}
           </div>
         </div>
       )}
@@ -109,11 +109,11 @@ export function IntegrityNotice({ coding }) {
   ];
   return (
     <div className="mt-3 border border-white/10 p-4">
-      <p className="flex items-center gap-2 text-[13px] text-cream/85"><ShieldCheck size={14} className="text-signal-300 shrink-0" />What this page notes for the hiring team</p>
-      <ul className="mt-2.5 space-y-1.5 pl-4 list-disc marker:text-cream/25 text-[12.5px] leading-relaxed text-cream/55">
+      <p className="flex items-center gap-2 text-ui text-cream"><ShieldCheck size={14} className="text-signal-300 shrink-0" />What this page notes for the hiring team</p>
+      <ul className="mt-2.5 space-y-1.5 pl-4 list-disc marker:text-cream/60 text-ui leading-relaxed text-cream/60">
         {notes.map(n => <li key={n}>{n}</li>)}
       </ul>
-      <p className="mt-3 text-[12.5px] leading-relaxed text-cream/55">No camera and no screen recording. Nothing it notes changes your score; a person on the hiring team looks at it.</p>
+      <p className="mt-3 text-ui leading-relaxed text-cream/60">No camera and no screen recording. Nothing it notes changes your score; a person on the hiring team looks at it.</p>
     </div>
   );
 }

@@ -22,10 +22,10 @@ export const PriorityBadge = ({ priority }) => { const [l, t] = PRIORITY[priorit
 
 const MATCH = { strong_match: ['Strong match', 'emerald'], match: ['Match', 'brand'], weak_match: ['Weak match', 'amber'], not_a_match: ['Not a match', 'rose'] };
 export function MatchBadge({ screening }) {
-  if (!screening || screening.status === 'pending' || screening.status === 'running') return <span className="inline-flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.08em] text-signal-500"><span className="w-1.5 h-1.5 bg-signal-500 animate-blink" />Screening</span>;
-  if (screening.status === 'failed') return <span className="text-xs text-slate-400">Not screened</span>;
+  if (!screening || screening.status === 'pending' || screening.status === 'running') return <span className="eyebrow inline-flex items-center gap-2 text-signal-700"><span className="w-1.5 h-1.5 bg-signal-500 animate-blink" />Screening</span>;
+  if (screening.status === 'failed') return <span className="text-caption text-slate-500">Not screened</span>;
   const [l, t] = MATCH[screening.recommendation] || ['Screened', 'slate'];
-  return <span className="inline-flex items-center gap-2"><Pill tone={t}>{l}</Pill><span className="font-mono text-[11px] tabular-nums text-slate-500">{screening.score}</span></span>;
+  return <span className="inline-flex items-center gap-2"><Pill tone={t}>{l}</Pill><span className="text-caption tabular-nums text-slate-600">{screening.score}/100</span></span>;
 }
 
 export const SOURCE_LABEL = { direct: 'Careers site', linkedin: 'LinkedIn', naukri: 'Naukri', indeed: 'Indeed', webhook: 'Job board' };
@@ -65,7 +65,7 @@ export function EmailCandidateModal({ open, onClose, candidateId, applicationId,
 
   return (
     <Modal open={open} onClose={onClose} title={`Email ${name || 'candidate'}`} footer={footer} wide>
-      <p className="text-sm text-slate-500 mb-4">To <span className="font-medium text-slate-800">{email}</span></p>
+      <p className="text-body text-slate-600 mb-4">To <span className="font-medium text-slate-800">{email}</span></p>
       {sent ? (
         <Notice tone={sent.status === 'sent' ? 'success' : sent.status === 'not_configured' ? 'warning' : 'error'}>
           {sent.status === 'sent' ? 'Email sent.' : sent.status === 'not_configured' ? 'Saved to the email log, but not delivered: outgoing email (SMTP) isn\'t set up yet.' : `Delivery failed: ${sent.error || 'unknown error'}`}
@@ -74,7 +74,7 @@ export function EmailCandidateModal({ open, onClose, candidateId, applicationId,
         <div className="space-y-3">
           <div><label className="label" htmlFor="em-sub">Subject</label><input id="em-sub" className="input" value={draft.subject} onChange={e => setDraft(d => ({ ...d, subject: e.target.value }))} /></div>
           <div><label className="label" htmlFor="em-body">Message</label><textarea id="em-body" rows={12} className="input font-[inherit]" value={draft.body} onChange={e => setDraft(d => ({ ...d, body: e.target.value }))} /></div>
-          <p className="text-xs text-slate-500">Review before sending. The candidate will see exactly this.</p>
+          <p className="text-caption text-slate-600">Review before sending. The candidate will see exactly this.</p>
         </div>
       ) : (
         <div>
@@ -83,7 +83,7 @@ export function EmailCandidateModal({ open, onClose, candidateId, applicationId,
             placeholder="e.g. Ask if they can share two references by Friday, and mention we loved their payments project." />
           <div className="mt-2 flex flex-wrap gap-1.5">
             {['Ask for their notice period and salary expectations', 'Request a portfolio or work samples', 'Let them know we need another week to decide', 'Invite them to a follow-up call with the team lead'].map(s => (
-              <button key={s} type="button" className="chip normal-case tracking-normal font-sans text-[12px]" onClick={() => setInstructions(s)}>{s}</button>
+              <button key={s} type="button" className="chip normal-case tracking-normal font-sans text-caption" onClick={() => setInstructions(s)}>{s}</button>
             ))}
           </div>
         </div>

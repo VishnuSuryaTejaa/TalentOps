@@ -91,8 +91,8 @@ function AddCandidateModal({ open, onClose, onAdded, onSchedule }) {
             <div>
               <label htmlFor="c-file" className="label">Resume</label>
               <label htmlFor="c-file" className="flex items-center gap-3 rounded-lg border-2 border-dashed border-slate-300 px-4 py-5 cursor-pointer hover:border-brand-400 hover:bg-brand-50/40">
-                <span className="rounded-lg bg-slate-100 p-2 text-slate-500">{file ? <FileText size={18} /> : <Upload size={18} />}</span>
-                <span className="text-sm">{file ? <span className="font-medium text-slate-900">{file.name}</span> : <><span className="font-medium text-brand-600">Choose a file</span> <span className="text-slate-500">— PDF, DOCX or TXT</span></>}</span>
+                <span className="rounded-lg bg-slate-100 p-2 text-slate-600">{file ? <FileText size={18} /> : <Upload size={18} />}</span>
+                <span className="text-body">{file ? <span className="font-medium text-slate-900">{file.name}</span> : <><span className="font-medium text-brand-700">Choose a file</span> <span className="text-slate-600">— PDF, DOCX or TXT</span></>}</span>
               </label>
               <input id="c-file" type="file" accept=".pdf,.docx,.txt,.md" className="sr-only" onChange={e => setFile(e.target.files?.[0] || null)} />
             </div>
@@ -101,7 +101,7 @@ function AddCandidateModal({ open, onClose, onAdded, onSchedule }) {
               <input id="c-role" className="input" placeholder="e.g. Senior Backend Engineer" value={role} onChange={e => setRole(e.target.value)} />
             </div>
             <div>
-              <label htmlFor="c-req" className="label">Requirements <span className="font-normal text-slate-400">(used to screen and to build the interview rubric)</span></label>
+              <label htmlFor="c-req" className="label">Requirements <span className="font-normal text-slate-500">(used to screen and to build the interview rubric)</span></label>
               <textarea id="c-req" rows={3} className="input" placeholder="Must-have skills, experience level, responsibilities…" value={requirements} onChange={e => setRequirements(e.target.value)} />
             </div>
           </>
@@ -112,18 +112,18 @@ function AddCandidateModal({ open, onClose, onAdded, onSchedule }) {
               const isDone = done.includes(s.id);
               const isCurrent = running && !isDone && done.length === i;
               return (
-                <li key={s.id} className="flex items-center gap-3 text-sm">
+                <li key={s.id} className="flex items-center gap-3 text-body">
                   {isDone ? <CheckCircle2 size={18} className="text-emerald-500" /> : isCurrent ? <Spinner size={18} className="text-brand-500" /> : <Circle size={18} className="text-slate-300" />}
-                  <span className={isDone ? 'text-slate-900' : 'text-slate-500'}>{s.label}</span>
+                  <span className={isDone ? 'text-slate-900' : 'text-slate-600'}>{s.label}</span>
                 </li>
               );
             })}
           </ol>
         )}
         {result && (
-          <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-sm">
+          <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-body">
             <p className="font-medium text-slate-900">{result.candidate_name}</p>
-            <p className="text-slate-500">{result.email || 'No email found in the resume — add one before inviting.'}</p>
+            <p className="text-slate-600">{result.email || 'No email found in the resume — add one before inviting.'}</p>
           </div>
         )}
       </form>
@@ -165,7 +165,7 @@ export default function CandidatesPage() {
       <Card bodyClassName="p-0">
         <div className="p-4 border-b border-slate-100">
           <div className="relative max-w-sm">
-            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
             <input type="search" className="input pl-9" placeholder="Search name, email or skill" value={query} onChange={e => setQuery(e.target.value)} aria-label="Search candidates" />
           </div>
         </div>
@@ -180,8 +180,8 @@ export default function CandidatesPage() {
                   <div className="flex items-center gap-3 min-w-0 flex-1">
                     <Avatar name={c.name} />
                     <div className="min-w-0">
-                      <p className="text-sm font-medium text-slate-900 truncate">{c.name}</p>
-                      <p className="text-xs text-slate-500 truncate">{c.email || 'No email on file'}</p>
+                      <p className="text-body font-medium text-slate-900 truncate">{c.name}</p>
+                      <p className="text-caption text-slate-600 truncate">{c.email || 'No email on file'}</p>
                       {c.skills?.length > 0 && (
                         <div className="flex flex-wrap gap-1 mt-1.5">
                           {c.skills.slice(0, 5).map(s => <span key={s} className="badge bg-slate-100 text-slate-600">{s}</span>)}
@@ -191,7 +191,7 @@ export default function CandidatesPage() {
                   </div>
                   <div className="flex items-center gap-3 sm:justify-end">
                     {iv ? (iv.status === 'COMPLETED' ? <DecisionBadge decision={iv.decision?.decision} /> : <StatusBadge status={iv.status} />)
-                      : <span className="text-xs text-slate-400">Not scheduled</span>}
+                      : <span className="text-caption text-slate-500">Not scheduled</span>}
                     <button type="button" className="btn btn-secondary btn-sm" disabled={!c.email} title={c.email ? '' : 'Add an email address first'}
                       onClick={() => setSchedule({ candidateId: c.id })}><CalendarPlus size={14} /> Schedule</button>
                   </div>

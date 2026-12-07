@@ -23,7 +23,7 @@ function emphasis(text) {
 
 function inline(text) {
   return text.split(/`([^`\n]+)`/).map((s, i) => (i % 2
-    ? <code key={i} className="px-1 py-px rounded-[3px] bg-white/[0.08] font-mono text-[11.5px] text-signal-100">{s}</code>
+    ? <code key={i} className="px-1 py-px rounded-[3px] bg-white/[0.08] font-mono text-caption text-signal-100">{s}</code>
     : <React.Fragment key={i}>{emphasis(s)}</React.Fragment>));
 }
 
@@ -39,6 +39,6 @@ export default function RichReply({ text }) {
   }
   if (pos < text.length) parts.push(['text', text.slice(pos)]);
   return parts.map(([kind, t], i) => (kind === 'code'
-    ? <pre key={i} className="my-2 px-3 py-2 bg-black/40 border border-white/[0.06] rounded-[6px] font-mono text-[11.5px] leading-[1.55] text-cream/80 overflow-x-auto">{t}</pre>
+    ? <pre key={i} className="my-2 px-3 py-2 bg-black/40 border border-white/[0.06] rounded-[6px] font-mono text-caption leading-[1.55] text-cream/80 overflow-x-auto">{t}</pre>
     : <p key={i} className="whitespace-pre-wrap">{inline(t.replace(/^\n+|\n+$/g, ''))}</p>));
 }

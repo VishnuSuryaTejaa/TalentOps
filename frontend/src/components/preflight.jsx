@@ -49,11 +49,11 @@ function sayTestLine() {
 }
 
 function Row({ icon: Icon, tone = 'ok', children, note }) {
-  const color = tone === 'ok' ? 'text-emerald-400' : tone === 'warn' ? 'text-amber-300' : tone === 'bad' ? 'text-rose-300' : 'text-cream/35';
+  const color = tone === 'ok' ? 'text-emerald-400' : tone === 'warn' ? 'text-amber-300' : tone === 'bad' ? 'text-rose-300' : 'text-cream/60';
   return (
     <li className="flex items-start gap-2.5 py-1.5">
       <Icon size={14} className={`mt-[3px] shrink-0 ${color}`} aria-hidden="true" />
-      <span className="text-[12.5px] leading-relaxed text-cream/70">{children}{note && <span className="block text-cream/45">{note}</span>}</span>
+      <span className="text-ui leading-relaxed text-cream/80">{children}{note && <span className="block text-cream/60">{note}</span>}</span>
     </li>
   );
 }
@@ -69,12 +69,12 @@ export function SpeakerCheck({ state, onChange, voice }) {
     await say();
     onChange('asked');
   };
-  const button = 'h-8 px-3 border border-white/15 hover:border-cream/50 font-mono text-[10px] uppercase tracking-[0.12em] text-cream/75 hover:text-cream transition-colors disabled:opacity-40';
+  const button = 'h-8 px-3 border border-white/15 hover:border-cream/50 text-caption font-medium text-cream/80 hover:text-cream transition-colors disabled:opacity-40';
   return (
     <div className="mt-3 border border-white/10 px-4 py-3">
       <div className="flex flex-wrap items-center gap-3">
         <Volume2 size={15} className={state === 'heard' ? 'text-emerald-400 shrink-0' : 'text-brand-400 shrink-0'} />
-        <span className="flex-1 min-w-[140px] text-[13px] text-cream/80">
+        <span className="flex-1 min-w-[140px] text-ui text-cream/80">
           {state === 'heard' ? 'Speaker working' : state === 'asked' ? 'Did you hear a chime and a voice?' : state === 'not_heard' ? 'No sound yet' : 'Speaker'}
         </span>
         {state === 'asked' ? (
@@ -89,7 +89,7 @@ export function SpeakerCheck({ state, onChange, voice }) {
         )}
       </div>
       {state === 'not_heard' && (
-        <p className="mt-2 text-[12px] leading-relaxed text-amber-200/90">
+        <p className="mt-2 text-caption leading-relaxed text-amber-200/90">
           Turn the volume up, or choose another output (headphones, speakers) in your computer's sound settings, then play it again.
           The questions also appear on screen, so you can still take the interview.
           <button type="button" className="ml-1 underline underline-offset-2 text-amber-100" onClick={() => onChange('heard')}>I hear it now</button>
@@ -115,7 +115,7 @@ export function BrowserChecks({ env, coding, typed, voiceSupported, browser }) {
       {coding && (env.width >= MIN_CODING_WIDTH
         ? <Row icon={CheckCircle2}>The window is wide enough for the coding exercise.</Row>
         : <Row icon={AlertTriangle} tone="warn" note="Use a laptop or desktop, or make the window wider.">This window is narrow for the coding exercise.</Row>)}
-      <li className="pt-1 pb-0.5 font-mono text-[9.5px] uppercase tracking-[0.12em] text-cream/30">{browser}</li>
+      <li className="pt-1 pb-0.5 text-caption text-cream/60">{browser}</li>
     </ul>
   );
 }
@@ -133,8 +133,8 @@ export function AiRules({ rules, coding, reading = false }) {
   const build = coding && rules?.build;
   return (
     <div className="mt-3 border border-white/10 p-4">
-      <p className="flex items-center gap-2 text-[13px] text-cream/85"><Sparkles size={14} className="text-signal-300 shrink-0" />Rules for AI</p>
-      <ul className="mt-2.5 space-y-1.5 pl-4 list-disc marker:text-cream/25 text-[12.5px] leading-relaxed text-cream/55">
+      <p className="flex items-center gap-2 text-ui text-cream"><Sparkles size={14} className="text-signal-300 shrink-0" />Rules for AI</p>
+      <ul className="mt-2.5 space-y-1.5 pl-4 list-disc marker:text-cream/60 text-ui leading-relaxed text-cream/60">
         {reading && <li>When you read the code with the interviewer, there’s no assistant: just tell them what you find.</li>}
         {assistant && <li>{MODE_RULE[rules.mode] || MODE_RULE.explain} You have {rules.max_messages} messages {build ? 'for the bug tickets' : 'for the whole exercise'}.</li>}
         {assistant && rules.mode === 'pair' && rules.hypothesis_gate && <li>Before it suggests a change for a ticket, you write down what you think is wrong.</li>}
@@ -173,11 +173,11 @@ function tourSteps(rules, defend, build, task) {
 function WorkspaceSketch({ area, assistant, files }) {
   const shown = files?.length ? files : ['app/orders.py', 'app/main.py', 'tests/test_orders.py'];
   const lit = (a) => (a === area || (a === 'tickets' && area === 'feature') ? 'opacity-100 ring-2 ring-brand-500 ring-offset-2 ring-offset-ink' : 'opacity-35');
-  const chip = 'inline-flex items-center gap-1 h-6 px-2 border border-white/15 font-mono text-[8.5px] uppercase tracking-[0.1em] text-cream/80 transition-opacity';
+  const chip = 'inline-flex items-center gap-1 h-6 px-2 border border-white/15 font-mono text-[8.5px] uppercase tracking-[0.08em] text-cream/80 transition-opacity';
   return (
     <div className="border border-white/10 bg-ink-2/70 select-none" aria-hidden="true">
       <div className="flex items-center gap-1.5 px-2.5 h-9 border-b border-white/[0.07]">
-        <span className={`font-mono text-[8.5px] uppercase tracking-[0.1em] text-cream/50 transition-opacity ${lit('tickets')}`}>Ticket 1 of 3</span>
+        <span className={`font-mono text-[8.5px] uppercase tracking-[0.08em] text-cream/60 transition-opacity ${lit('tickets')}`}>Ticket 1 of 3</span>
         <span className={`${chip} ml-auto ${lit('timer')}`}><Clock size={9} />14:32</span>
         {assistant && <span className={`${chip} ${lit('assistant')}`}><Sparkles size={9} />Assistant</span>}
         <span className={`${chip} ${lit('run')}`}><Play size={9} />Run tests</span>
@@ -187,12 +187,12 @@ function WorkspaceSketch({ area, assistant, files }) {
       <div className={`grid ${assistant ? 'grid-cols-[30%_1fr_26%]' : 'grid-cols-[32%_1fr]'} h-[170px] sm:h-[200px]`}>
         <div className="border-r border-white/[0.07] p-2 space-y-2 overflow-hidden">
           <div className={`transition-opacity ${lit('tickets')}`}>
-            <p className="font-mono text-[8px] uppercase tracking-[0.1em] text-cream/40">Tickets</p>
+            <p className="font-mono text-[8px] uppercase tracking-[0.08em] text-cream/60">Tickets</p>
             <div className="mt-1 border border-brand-500/40 bg-brand-500/[0.07] p-1.5"><div className="h-1.5 w-4/5 bg-cream/40" /><div className="mt-1 h-1 w-3/5 bg-cream/20" /></div>
             <div className="mt-1 border border-white/10 p-1.5"><div className="h-1.5 w-2/3 bg-cream/15" /></div>
           </div>
           <div className={`transition-opacity ${lit('files')}`}>
-            <p className="font-mono text-[8px] uppercase tracking-[0.1em] text-cream/40">Files</p>
+            <p className="font-mono text-[8px] uppercase tracking-[0.08em] text-cream/60">Files</p>
             {shown.map(f => <p key={f} className="font-mono text-[9px] text-cream/60 truncate">{f}</p>)}
           </div>
         </div>
@@ -202,14 +202,14 @@ function WorkspaceSketch({ area, assistant, files }) {
             {[70, 55, 82, 40, 64, 30].map((w, i) => <div key={i} className="mt-1.5 h-1.5 bg-cream/15" style={{ width: `${w}%`, marginLeft: i % 3 ? 12 : 0 }} />)}
           </div>
           <div className={`h-[52px] border-t border-white/[0.07] p-2 transition-opacity ${lit('run')}`}>
-            <p className="font-mono text-[8px] uppercase tracking-[0.1em] text-cream/40">Tests</p>
+            <p className="font-mono text-[8px] uppercase tracking-[0.08em] text-cream/60">Tests</p>
             <p className="mt-1 flex items-center gap-1.5 font-mono text-[8.5px] leading-none text-rose-300/90">✕<span className="h-1.5 w-2/5 bg-rose-300/30" /></p>
             <p className="mt-0.5 flex items-center gap-1.5 font-mono text-[8.5px] leading-none text-emerald-300/80">✓<span className="h-1.5 w-1/3 bg-emerald-300/25" /></p>
           </div>
         </div>
         {assistant && (
           <div className={`border-l border-white/[0.07] p-2 space-y-1.5 transition-opacity ${lit('assistant')}`}>
-            <p className="font-mono text-[8px] uppercase tracking-[0.1em] text-cream/40">Assistant</p>
+            <p className="font-mono text-[8px] uppercase tracking-[0.08em] text-cream/60">Assistant</p>
             <div className="ml-4 h-5 bg-brand-500/25" />
             <div className="mr-3 h-8 bg-white/[0.07]" />
             <div className="ml-6 h-4 bg-brand-500/25" />
@@ -237,24 +237,24 @@ export function WorkspaceTour({ rules, defend, build = false, task = null, onClo
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/90 backdrop-blur-sm">
       <div role="dialog" aria-modal="true" aria-labelledby="tour-title" className="w-full max-w-[720px] border border-white/10 bg-ink p-5 sm:p-7 animate-fade-up">
         <div className="flex items-center justify-between gap-4">
-          <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-signal-300">Workspace tour · step {i + 1} of {steps.length} · {TOUR_TIME}</p>
-          <button type="button" onClick={() => onClose('skipped')} className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.12em] text-cream/45 hover:text-cream">
+          <p className="text-caption text-signal-300">Workspace tour · step {i + 1} of {steps.length} · {TOUR_TIME}</p>
+          <button type="button" onClick={() => onClose('skipped')} className="inline-flex items-center gap-1 text-ui font-medium text-cream/60 hover:text-cream">
             Skip <X size={12} />
           </button>
         </div>
         <div className="mt-5"><WorkspaceSketch area={step.area} assistant={Boolean(rules && rules.mode !== 'off')} files={task?.files} /></div>
-        <h2 id="tour-title" className="display text-[24px] mt-6">{step.title}</h2>
-        <p className="mt-2 text-[14px] leading-relaxed text-cream/65 min-h-[66px]" aria-live="polite">{step.text}</p>
+        <h2 id="tour-title" className="display text-heading mt-6">{step.title}</h2>
+        <p className="mt-2 text-body leading-relaxed text-cream/80 min-h-[66px]" aria-live="polite">{step.text}</p>
         <div className="mt-6 flex items-center gap-3">
           <span className="flex gap-1.5 flex-1" aria-hidden="true">
             {steps.map((s, k) => <span key={s.area} className={`h-1 w-6 ${k <= i ? 'bg-brand-500' : 'bg-white/12'}`} />)}
           </span>
           <button type="button" onClick={() => setI(k => Math.max(0, k - 1))} disabled={i === 0}
-            className="h-10 px-4 border border-white/15 inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-[0.12em] text-cream/70 hover:text-cream disabled:opacity-30">
+            className="h-10 px-4 border border-white/15 inline-flex items-center gap-1.5 text-ui font-medium text-cream/80 hover:text-cream disabled:opacity-30">
             <ArrowLeft size={13} /> Back
           </button>
           <button type="button" ref={nextRef} onClick={() => (last ? onClose('done') : setI(k => k + 1))}
-            className="h-10 px-4 bg-brand-500 hover:bg-brand-600 text-white inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-[0.12em]">
+            className="h-10 px-4 bg-brand-500 hover:bg-brand-400 text-ink inline-flex items-center gap-1.5 text-ui font-medium">
             {last ? 'Finish tour' : 'Next'} <ArrowRight size={13} />
           </button>
         </div>
@@ -266,8 +266,8 @@ export function WorkspaceTour({ rules, defend, build = false, task = null, onClo
 /** What has been arranged for the candidate, or how to ask. */
 export function Adjustments({ labels }) {
   return labels?.length ? (
-    <p className="text-[12.5px] leading-relaxed text-cream/55"><span className="text-cream/80">Arranged for you:</span> {labels.join(', ')}.</p>
+    <p className="text-ui leading-relaxed text-cream/60"><span className="text-cream/80">Arranged for you:</span> {labels.join(', ')}.</p>
   ) : (
-    <p className="text-[12.5px] leading-relaxed text-cream/45">Need an adjustment, such as extra time or typing instead of speaking? Reply to your invitation email before the interview.</p>
+    <p className="text-ui leading-relaxed text-cream/60">Need an adjustment, such as extra time or typing instead of speaking? Reply to your invitation email before the interview.</p>
   );
 }

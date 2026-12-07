@@ -22,15 +22,15 @@ export default function ReplayPage({ kind, id }) {
     <div className="h-screen flex flex-col bg-ink text-cream">
       <header className="flex items-center gap-3 px-4 h-12 border-b border-white/[0.07] shrink-0">
         <BrandMark size={22} />
-        <span className="font-display text-[14px] font-medium">TalentOps</span>
-        <span className="hidden sm:inline font-mono text-[10px] uppercase tracking-[0.14em] text-cream/40">/ {kind === 'practice' ? 'Practice run' : 'Interview'} · coding replay</span>
+        <span className="font-display text-body font-medium">TalentOps</span>
+        <span className="hidden sm:inline text-caption text-cream/60">/ {kind === 'practice' ? 'Practice run' : 'Interview'} · coding replay</span>
         <button type="button" onClick={() => navigate(back)}
-          className="ml-auto h-8 px-3 inline-flex items-center gap-1.5 border border-white/15 hover:border-white/35 font-mono text-[10.5px] uppercase tracking-[0.12em]">
+          className="ml-auto h-8 px-3 inline-flex items-center gap-1.5 border border-white/15 hover:border-white/35 text-caption font-medium">
           <ArrowLeft size={13} /> Back
         </button>
       </header>
-      {error ? <p className="m-auto text-[14px] text-rose-300 px-6 text-center">{error}</p>
-        : !data ? <div className="m-auto flex items-center gap-2 text-cream/50 font-mono text-[11px] uppercase tracking-[0.14em]"><Loader2 size={14} className="animate-spin" /> Loading the replay</div>
+      {error ? <p className="m-auto text-body text-rose-300 px-6 text-center">{error}</p>
+        : !data ? <div className="eyebrow m-auto flex items-center gap-2 text-cream/60"><Loader2 size={14} className="animate-spin" /> Loading the replay</div>
           : <ReplayView data={data} focus={focus} />}
     </div>
   );

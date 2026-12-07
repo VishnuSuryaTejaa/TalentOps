@@ -29,15 +29,15 @@ function clock(seconds) {
 const TICKET_STATE = {
   done: ['Fixed', 'text-emerald-300', CheckCircle2],
   timed_out: ['Time box ended', 'text-amber-300', SkipForward],
-  skipped: ['Not finished', 'text-cream/45', SkipForward],
-  not_reached: ['Not reached', 'text-cream/30', Lock],
-  locked: ['Opens after the one before', 'text-cream/35', Lock],
+  skipped: ['Not finished', 'text-cream/60', SkipForward],
+  not_reached: ['Not reached', 'text-cream/60', Lock],
+  locked: ['Opens after the one before', 'text-cream/60', Lock],
 };
 
 const FEATURE_STATE = {
   done: ['Accepted', 'text-emerald-300', CheckCircle2],
   timed_out: ['Time ran out', 'text-amber-300', SkipForward],
-  skipped: ['Not finished', 'text-cream/45', SkipForward],
+  skipped: ['Not finished', 'text-cream/60', SkipForward],
 };
 const PLAN_MIN = 15;                          // the server's shortest plan (app/workspace/controller.py)
 const PLAN_MAX = 800;
@@ -45,7 +45,7 @@ const PLAN_MAX = 800;
 function Section({ title, action, children }) {
   return (
     <div className="border-b border-white/[0.07]">
-      <div className="flex items-center justify-between px-4 h-9 font-mono text-[9.5px] uppercase tracking-[0.14em] text-cream/40">
+      <div className="eyebrow flex items-center justify-between px-4 h-9 text-cream/60">
         <span>{title}</span>{action}
       </div>
       <div className="pb-3">{children}</div>
@@ -60,17 +60,17 @@ function Tickets({ tickets }) {
         if (t.status === 'active') {
           return (
             <li key={t.n} className="rounded-[8px] border border-brand-500/40 bg-brand-500/[0.07] px-3 py-2.5">
-              <p className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-brand-300 flex items-center gap-1.5"><CircleDot size={11} /> Ticket {t.n} · open</p>
-              <p className="mt-1.5 text-[13px] font-medium text-cream leading-snug">{t.title}</p>
-              <p className="mt-1.5 text-[12.5px] leading-relaxed text-cream/70">{t.body}</p>
+              <p className="text-caption text-brand-300 flex items-center gap-1.5"><CircleDot size={11} /> Ticket {t.n} · open</p>
+              <p className="mt-1.5 text-ui font-medium text-cream leading-snug">{t.title}</p>
+              <p className="mt-1.5 text-ui leading-relaxed text-cream/80">{t.body}</p>
             </li>
           );
         }
         const [label, tone, Icon] = TICKET_STATE[t.status] || TICKET_STATE.locked;
         return (
           <li key={t.n} className="px-3 py-2 rounded-[8px] border border-white/[0.06]">
-            <p className={`font-mono text-[9.5px] uppercase tracking-[0.12em] flex items-center gap-1.5 ${tone}`}><Icon size={11} /> Ticket {t.n} · {label}</p>
-            {t.title && <p className="mt-1 text-[12.5px] text-cream/55 leading-snug">{t.title}</p>}
+            <p className={`text-caption flex items-center gap-1.5 ${tone}`}><Icon size={11} /> Ticket {t.n} · {label}</p>
+            {t.title && <p className="mt-1 text-ui text-cream/60 leading-snug">{t.title}</p>}
           </li>
         );
       })}
@@ -82,17 +82,17 @@ function Feature({ feature }) {
   if (feature.status === 'active') {
     return (
       <div className="mx-3 rounded-[8px] border border-brand-500/40 bg-brand-500/[0.07] px-3 py-2.5">
-        <p className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-brand-300 flex items-center gap-1.5"><Hammer size={11} /> Feature · open</p>
-        <p className="mt-1.5 text-[13px] font-medium text-cream leading-snug">{feature.title}</p>
-        <p className="mt-1.5 text-[12.5px] leading-relaxed text-cream/70 whitespace-pre-line">{feature.body}</p>
+        <p className="text-caption text-brand-300 flex items-center gap-1.5"><Hammer size={11} /> Feature · open</p>
+        <p className="mt-1.5 text-ui font-medium text-cream leading-snug">{feature.title}</p>
+        <p className="mt-1.5 text-ui leading-relaxed text-cream/80 whitespace-pre-line">{feature.body}</p>
       </div>
     );
   }
   const [label, tone, Icon] = FEATURE_STATE[feature.status] || TICKET_STATE.locked;
   return (
     <div className="mx-3 px-3 py-2 rounded-[8px] border border-white/[0.06]">
-      <p className={`font-mono text-[9.5px] uppercase tracking-[0.12em] flex items-center gap-1.5 ${tone}`}><Icon size={11} /> Feature · {label}</p>
-      <p className="mt-1 text-[12.5px] text-cream/55 leading-snug">{feature.title}</p>
+      <p className={`text-caption flex items-center gap-1.5 ${tone}`}><Icon size={11} /> Feature · {label}</p>
+      <p className="mt-1 text-ui text-cream/60 leading-snug">{feature.title}</p>
     </div>
   );
 }
@@ -115,33 +115,33 @@ function Plan({ feature, client, onResponse, disabled, gate, inputRef }) {
   };
   return (
     <div className="mx-3 mt-2 rounded-[8px] border border-white/[0.08] px-3 py-2.5">
-      <p className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-cream/40 flex items-center gap-1.5">
+      <p className="text-caption text-cream/60 flex items-center gap-1.5">
         <ClipboardList size={11} className={current ? 'text-signal-300' : 'text-amber-300'} /> Your plan{feature.plans > 1 ? ` · version ${feature.plans}` : ''}
       </p>
       {current && !editing ? (
         <div className="mt-1.5 flex items-start gap-2">
-          <p className="flex-1 text-[12.5px] leading-relaxed text-cream/80 border-l-2 border-signal-300/40 pl-2.5 whitespace-pre-line">{current}</p>
-          {!disabled && <button type="button" onClick={() => { setText(current); setEditing(true); }} className="font-mono text-[10px] uppercase tracking-[0.12em] text-cream/40 hover:text-cream">Revise</button>}
+          <p className="flex-1 text-ui leading-relaxed text-cream/80 border-l-2 border-signal-300/40 pl-2.5 whitespace-pre-line">{current}</p>
+          {!disabled && <button type="button" onClick={() => { setText(current); setEditing(true); }} className="text-ui font-medium text-cream/60 hover:text-cream">Revise</button>}
         </div>
       ) : disabled ? (
-        <p className="mt-1.5 text-[12px] text-cream/40">No plan written.</p>
+        <p className="mt-1.5 text-caption text-cream/60">No plan written.</p>
       ) : (
         <form onSubmit={save} className="mt-1.5">
-          <p className="text-[11.5px] leading-relaxed text-cream/45">
+          <p className="text-caption leading-relaxed text-cream/60">
             Before you start: a few lines on what you’ll change, where, and how you’ll test it. You can revise it as you go.
             {gate ? ' The assistant’s suggested changes unlock once it’s saved.' : ''}
           </p>
           <textarea ref={inputRef} value={text} onChange={e => setText(e.target.value)} rows={4} maxLength={PLAN_MAX} disabled={saving}
             placeholder={'1. Add …\n2. Change …\n3. Test …'} aria-label="Your plan for the feature"
-            className="mt-2 w-full resize-y bg-black/30 border border-white/10 focus:border-signal-300/50 rounded-[6px] px-2.5 py-1.5 text-[12.5px] leading-relaxed text-cream placeholder:text-cream/25 outline-none" />
-          {error && <p className="mt-1 text-[11.5px] text-rose-300">{error}</p>}
+            className="mt-2 w-full resize-y bg-black/30 border border-white/10 focus:border-signal-300/50 rounded-[6px] px-2.5 py-1.5 text-ui leading-relaxed text-cream placeholder:text-cream/60 outline-none" />
+          {error && <p className="mt-1 text-caption text-rose-300">{error}</p>}
           <div className="mt-1.5 flex items-center gap-2">
             <button type="submit" disabled={saving || text.trim().length < PLAN_MIN}
-              className="h-7 px-2.5 inline-flex items-center gap-1.5 border border-signal-300/40 hover:border-signal-300/70 text-signal-100 font-mono text-[10px] uppercase tracking-[0.12em] disabled:opacity-40">
+              className="h-7 px-2.5 inline-flex items-center gap-1.5 border border-signal-300/40 hover:border-signal-300/70 text-signal-100 text-caption font-medium disabled:opacity-40">
               {saving ? <Loader2 size={12} className="animate-spin" /> : <CheckCircle2 size={12} />} Save plan
             </button>
-            {editing && <button type="button" onClick={() => setEditing(false)} className="font-mono text-[10px] uppercase tracking-[0.12em] text-cream/40 hover:text-cream">Cancel</button>}
-            <span className="ml-auto text-[11px] tabular-nums text-cream/30">{text.length}/{PLAN_MAX}</span>
+            {editing && <button type="button" onClick={() => setEditing(false)} className="text-ui font-medium text-cream/60 hover:text-cream">Cancel</button>}
+            <span className="ml-auto text-micro tabular-nums text-cream/60">{text.length}/{PLAN_MAX}</span>
           </div>
         </form>
       )}
@@ -162,18 +162,18 @@ function FileTree({ files, active, dirty, onOpen, onDelete, disabled }) {
     <div className="px-2">
       {groups.map(([dir, list]) => (
         <div key={dir || '.'} className="mb-1">
-          {dir && <p className="px-2 py-1 font-mono text-[10.5px] text-cream/40">{dir}/</p>}
+          {dir && <p className="px-2 py-1 font-mono text-micro text-cream/60">{dir}/</p>}
           {list.map(f => {
             const name = f.path.slice(dir ? dir.length + 1 : 0);
             const Icon = isCodeFile(f.path) ? FileCode2 : FileText;
             return (
-              <div key={f.path} className={`group flex items-center gap-1.5 rounded-[6px] ${dir ? 'pl-5' : 'pl-2'} pr-1 h-7 text-[12.5px] cursor-pointer ${active === f.path ? 'bg-white/[0.08] text-cream' : 'text-cream/65 hover:bg-white/[0.04] hover:text-cream'}`}
+              <div key={f.path} className={`group flex items-center gap-1.5 rounded-[6px] ${dir ? 'pl-5' : 'pl-2'} pr-1 h-7 text-ui cursor-pointer ${active === f.path ? 'bg-white/[0.08] text-cream' : 'text-cream/80 hover:bg-white/[0.04] hover:text-cream'}`}
                 onClick={() => f.editable && onOpen(f.path)} title={f.editable ? f.path : `${f.path} (too large or not text)`}>
-                <Icon size={13} className="shrink-0 text-cream/35" />
+                <Icon size={13} className="shrink-0 text-cream/60" />
                 <span className="truncate flex-1">{name}</span>
                 {(dirty[f.path] || f.changed) && <span className={`w-1.5 h-1.5 rounded-full ${dirty[f.path] ? 'bg-signal-300' : 'bg-brand-400'}`} title={dirty[f.path] ? 'Saving…' : 'Changed by you'} />}
                 {!disabled && <button type="button" aria-label={`Delete ${f.path}`} onClick={e => { e.stopPropagation(); onDelete(f.path); }}
-                  className="opacity-0 group-hover:opacity-100 p-0.5 text-cream/35 hover:text-rose-300"><Trash2 size={12} /></button>}
+                  className="opacity-0 group-hover:opacity-100 p-0.5 text-cream/60 hover:text-rose-300"><Trash2 size={12} /></button>}
               </div>
             );
           })}
@@ -189,29 +189,29 @@ function TestsPanel({ tests, running }) {
   const passing = (tests?.tests || []).filter(t => t.passed);
   return (
     <div className="h-[220px] shrink-0 border-t border-white/[0.07] flex flex-col min-h-0">
-      <div className="flex items-center gap-3 px-4 h-9 border-b border-white/[0.05] font-mono text-[9.5px] uppercase tracking-[0.14em] text-cream/40">
+      <div className="eyebrow flex items-center gap-3 px-4 h-9 border-b border-white/[0.05] text-cream/60">
         <span>Tests</span>
-        {running && <span className="inline-flex items-center gap-1.5 normal-case tracking-normal font-sans text-[12px] text-cream/60"><Loader2 size={12} className="animate-spin" /> Running…</span>}
+        {running && <span className="inline-flex items-center gap-1.5 normal-case font-normal tracking-normal font-sans text-caption text-cream/60"><Loader2 size={12} className="animate-spin" /> Running…</span>}
         {!running && tests && (
-          <span className="normal-case tracking-normal font-sans text-[12px] flex items-center gap-3">
+          <span className="normal-case font-normal tracking-normal font-sans text-caption flex items-center gap-3">
             {tests.timed_out ? <span className="text-amber-300">Timed out</span> : <>
               <span className={failing.length ? 'text-rose-300' : 'text-emerald-300'}>{failing.length ? `${failing.length} failed` : 'All passed'}</span>
-              <span className="text-cream/45">{tests.passed} of {tests.total} passed · {(tests.duration_ms / 1000).toFixed(1)}s</span>
+              <span className="text-cream/60">{tests.passed} of {tests.total} passed · {(tests.duration_ms / 1000).toFixed(1)}s</span>
             </>}
           </span>
         )}
         {tests?.output && <button type="button" onClick={() => setOpen(o => !o)} className="ml-auto inline-flex items-center gap-1 hover:text-cream">{open ? <ChevronDown size={12} /> : <ChevronRight size={12} />} Output</button>}
       </div>
-      <div className="flex-1 overflow-y-auto px-4 py-2 font-mono text-[12px]">
-        {!tests && !running && <p className="text-cream/35 font-sans text-[12.5px] pt-2">Run the tests to see which pass. Your editor saves on its own; Run tests always uses your latest code.</p>}
-        {open && tests?.output && <pre className="whitespace-pre-wrap text-cream/60 text-[11.5px] mb-3">{tests.output}</pre>}
+      <div className="flex-1 overflow-y-auto px-4 py-2 font-mono text-caption">
+        {!tests && !running && <p className="text-cream/60 font-sans text-ui pt-2">Run the tests to see which pass. Your editor saves on its own; Run tests always uses your latest code.</p>}
+        {open && tests?.output && <pre className="whitespace-pre-wrap text-cream/60 text-caption mb-3">{tests.output}</pre>}
         {failing.map(t => (
           <div key={t.module + t.name} className="py-1">
             <p className="flex items-center gap-2 text-rose-300"><XCircle size={13} className="shrink-0" /> {t.name}</p>
-            {t.message && <p className="pl-[21px] text-cream/55 text-[11.5px] whitespace-pre-wrap break-words">{t.message}</p>}
+            {t.message && <p className="pl-[21px] text-cream/60 text-caption whitespace-pre-wrap break-words">{t.message}</p>}
           </div>
         ))}
-        {passing.map(t => <p key={t.module + t.name} className="py-0.5 flex items-center gap-2 text-cream/50"><CheckCircle2 size={13} className="text-emerald-400/80 shrink-0" /> {t.name}</p>)}
+        {passing.map(t => <p key={t.module + t.name} className="py-0.5 flex items-center gap-2 text-cream/60"><CheckCircle2 size={13} className="text-emerald-400/80 shrink-0" /> {t.name}</p>)}
       </div>
     </div>
   );
@@ -500,41 +500,41 @@ export default function WorkspaceView({ client, onEnded, onStage, endedLabel = '
   return (
     <div className="relative flex-1 min-h-0 flex flex-col bg-ink text-cream">
       <div className="flex items-center gap-3 px-4 h-12 border-b border-white/[0.07] shrink-0">
-        <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-signal-300 shrink-0">Coding exercise</span>
-        {twoParts && <span className="hidden md:inline font-mono text-[10px] uppercase tracking-[0.14em] text-cream/55 shrink-0">Part {building ? 2 : 1} of 2 · {building ? 'Build a feature' : 'Bug tickets'}</span>}
-        <span className="hidden sm:inline text-[13px] text-cream/75 truncate">{view?.task?.title}</span>
-        {activeTicket && !building && <span className="hidden md:inline font-mono text-[10px] uppercase tracking-[0.14em] text-cream/45">Ticket {activeTicket.n} of {view.tickets.length}</span>}
-        <span className={`ml-auto inline-flex items-center gap-1.5 font-mono text-[12.5px] tabular-nums ${low ? 'text-amber-300' : 'text-cream/80'}`} title={twoParts ? 'Time left in this part' : 'Time left in the coding exercise'}><Clock size={12} className="text-cream/40" />{clock(remaining)}</span>
+        <span className="eyebrow text-signal-300 shrink-0">Coding exercise</span>
+        {twoParts && <span className="hidden md:inline text-caption text-cream/60 shrink-0">Part {building ? 2 : 1} of 2 · {building ? 'Build a feature' : 'Bug tickets'}</span>}
+        <span className="hidden sm:inline text-ui text-cream/80 truncate">{view?.task?.title}</span>
+        {activeTicket && !building && <span className="hidden md:inline text-caption text-cream/60">Ticket {activeTicket.n} of {view.tickets.length}</span>}
+        <span className={`ml-auto inline-flex items-center gap-1.5 font-mono text-ui tabular-nums ${low ? 'text-amber-300' : 'text-cream/80'}`} title={twoParts ? 'Time left in this part' : 'Time left in the coding exercise'}><Clock size={12} className="text-cream/60" />{clock(remaining)}</span>
         {assistantOn && (
           <button type="button" onClick={() => setShowAssistant(v => !v)} aria-pressed={showAssistant} title="The AI assistant: its rules are in the panel"
-            className={`h-8 px-3 inline-flex items-center gap-1.5 border font-mono text-[10.5px] uppercase tracking-[0.12em] ${showAssistant ? 'border-signal-300/50 text-signal-100 bg-signal-300/[0.07]' : 'border-white/15 hover:border-white/35 text-cream/70'}`}>
-            <Sparkles size={13} /> Assistant <span className="hidden md:inline normal-case tracking-normal font-sans text-[12px] tabular-nums text-cream/50">{assistant.left} left</span>
+            className={`h-8 px-3 inline-flex items-center gap-1.5 border text-caption font-medium ${showAssistant ? 'border-signal-300/50 text-signal-100 bg-signal-300/[0.07]' : 'border-white/15 hover:border-white/35 text-cream/80'}`}>
+            <Sparkles size={13} /> Assistant <span className="hidden md:inline normal-case font-normal tracking-normal font-sans text-caption tabular-nums text-cream/60">{assistant.left} left</span>
           </button>
         )}
         <button type="button" onClick={runTests} disabled={locked || !!busy}
-          className="h-8 px-3 inline-flex items-center gap-1.5 border border-white/15 hover:border-white/35 font-mono text-[10.5px] uppercase tracking-[0.12em] disabled:opacity-40">
-          {busy === 'tests' ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />} Run tests <kbd className="hidden lg:inline text-cream/35 normal-case">⌘↵</kbd>
+          className="h-8 px-3 inline-flex items-center gap-1.5 border border-white/15 hover:border-white/35 text-caption font-medium disabled:opacity-40">
+          {busy === 'tests' ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />} Run tests <kbd className="hidden lg:inline text-cream/60 normal-case font-normal">⌘↵</kbd>
         </button>
         <button type="button" onClick={building ? submitFeature : submitFix}
           disabled={locked || !!busy || (building ? feature?.status !== 'active' : !activeTicket)}
-          className="h-8 px-3 inline-flex items-center gap-1.5 bg-brand-500 hover:bg-brand-400 text-white font-mono text-[10.5px] uppercase tracking-[0.12em] disabled:opacity-40">
+          className="h-8 px-3 inline-flex items-center gap-1.5 bg-brand-500 hover:bg-brand-400 text-ink text-caption font-medium disabled:opacity-40">
           {busy === 'submit' ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />} {building ? 'Submit feature' : 'Submit fix'}
         </button>
         <button type="button" onClick={finish} disabled={locked || !!busy} title={toFeature ? 'Leave the tickets and move on to the feature' : 'End the coding exercise'}
-          className="h-8 px-3 hidden sm:inline-flex items-center gap-1.5 border border-white/15 hover:border-white/35 text-cream/70 font-mono text-[10.5px] uppercase tracking-[0.12em] disabled:opacity-40">
+          className="h-8 px-3 hidden sm:inline-flex items-center gap-1.5 border border-white/15 hover:border-white/35 text-cream/80 text-caption font-medium disabled:opacity-40">
           {toFeature ? <><SkipForward size={13} /> On to the feature</> : <><Flag size={13} /> I'm done</>}
         </button>
       </div>
 
       {notice && (
-        <div role="status" className={`flex items-start gap-2 px-4 py-2 text-[13px] border-b ${notice.tone === 'success' ? 'bg-emerald-500/10 border-emerald-400/20 text-emerald-200' : notice.tone === 'warning' ? 'bg-amber-500/10 border-amber-400/20 text-amber-100' : 'bg-rose-500/10 border-rose-400/20 text-rose-200'}`}>
+        <div role="status" className={`flex items-start gap-2 px-4 py-2 text-ui border-b ${notice.tone === 'success' ? 'bg-emerald-500/10 border-emerald-400/20 text-emerald-200' : notice.tone === 'warning' ? 'bg-amber-500/10 border-amber-400/20 text-amber-100' : 'bg-rose-500/10 border-rose-400/20 text-rose-200'}`}>
           {notice.tone === 'success' ? <CheckCircle2 size={15} className="mt-0.5 shrink-0" /> : <XCircle size={15} className="mt-0.5 shrink-0" />}
           <span className="flex-1">{notice.text}</span>
           <button type="button" aria-label="Dismiss" onClick={() => setNotice(null)} className="text-current/70 hover:text-current"><X size={14} /></button>
         </div>
       )}
       {buildBanner && building && !ended && (
-        <div role="status" className="flex items-start gap-2 px-4 py-2.5 text-[13px] border-b bg-brand-500/10 border-brand-400/25 text-cream/85">
+        <div role="status" className="flex items-start gap-2 px-4 py-2.5 text-ui border-b bg-brand-500/10 border-brand-400/25 text-cream">
           <Hammer size={15} className="mt-0.5 shrink-0 text-brand-300" />
           <span className="flex-1"><span className="font-medium text-cream">Part 2: build a feature.</span> Its ticket is on the left. Write a short plan first, then build it and add tests for it.
             {' '}This part has {view.stage.minutes} minutes{assistantOn ? ', and the assistant has a fresh set of messages for it' : ''}.</span>
@@ -544,7 +544,7 @@ export default function WorkspaceView({ client, onEnded, onStage, endedLabel = '
 
       <div className={`relative flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[290px_1fr] ${assistantOn && showAssistant ? 'xl:grid-cols-[270px_1fr_380px]' : ''}`}>
         <aside className="min-h-0 overflow-y-auto border-b md:border-b-0 md:border-r border-white/[0.07] max-h-[40vh] md:max-h-none">
-          {!view && <Section title="Tickets"><p className="px-4 text-[12.5px] text-cream/40">Loading…</p></Section>}
+          {!view && <Section title="Tickets"><p className="px-4 text-ui text-cream/60">Loading…</p></Section>}
           {feature && (
             <Section title="Feature">
               <Feature feature={feature} />
@@ -555,13 +555,13 @@ export default function WorkspaceView({ client, onEnded, onStage, endedLabel = '
           {view?.tickets?.length > 0 && (
             <Section title={feature ? 'Bug tickets' : 'Tickets'}>
               <Tickets tickets={view.tickets} />
-              {toFeature && <p className="px-4 pt-2 text-[11.5px] text-cream/40">After the tickets: a small feature to build.</p>}
+              {toFeature && <p className="px-4 pt-2 text-caption text-cream/60">After the tickets: a small feature to build.</p>}
             </Section>
           )}
           <Section title="Files" action={!locked && <button type="button" onClick={newFile} aria-label="New file" className="hover:text-cream"><FilePlus2 size={13} /></button>}>
             <FileTree files={files} active={active} dirty={dirty} onOpen={p => openFile(p).catch(fail)} onDelete={deleteFile} disabled={locked} />
           </Section>
-          <p className="px-4 py-3 text-[11.5px] leading-relaxed text-cream/40">
+          <p className="px-4 py-3 text-caption leading-relaxed text-cream/60">
             {building
               ? 'Plan it, build it, and add tests for it: how well your tests catch mistakes is part of the work. Submit feature checks it against the ticket with tests you can’t see.'
               : 'Reproduce the problem, find the cause, and fix it. Adding a test for it is a good idea. Submit fix checks the ticket with tests you can’t see.'}
@@ -571,7 +571,7 @@ export default function WorkspaceView({ client, onEnded, onStage, endedLabel = '
         <section className="min-w-0 min-h-0 flex flex-col">
           <div className="flex items-end h-9 border-b border-white/[0.07] overflow-x-auto shrink-0">
             {tabs.map(p => (
-              <div key={p} className={`group flex items-center gap-1.5 h-full px-3 border-r border-white/[0.06] text-[12px] cursor-pointer whitespace-nowrap ${active === p ? 'bg-white/[0.06] text-cream' : 'text-cream/50 hover:text-cream'}`} onClick={() => setActive(p)}>
+              <div key={p} className={`group flex items-center gap-1.5 h-full px-3 border-r border-white/[0.06] text-caption cursor-pointer whitespace-nowrap ${active === p ? 'bg-white/[0.06] text-cream' : 'text-cream/60 hover:text-cream'}`} onClick={() => setActive(p)}>
                 <span>{p.split('/').pop()}</span>
                 {dirty[p] && <span className="w-1.5 h-1.5 rounded-full bg-signal-300" title="Not saved yet" />}
                 <button type="button" aria-label={`Close ${p}`} onClick={e => { e.stopPropagation(); closeTab(p); }} className="opacity-40 group-hover:opacity-100 hover:text-cream"><X size={12} /></button>
@@ -580,13 +580,13 @@ export default function WorkspaceView({ client, onEnded, onStage, endedLabel = '
           </div>
           <div className="flex-1 min-h-[240px]">
             {active && opened[active] !== undefined ? (
-              <Suspense fallback={<div className="h-full flex items-center justify-center"><Loader2 size={16} className="animate-spin text-cream/40" /></div>}>
+              <Suspense fallback={<div className="h-full flex items-center justify-center"><Loader2 size={16} className="animate-spin text-cream/60" /></div>}>
                 <CodeEditor path={active} defaultValue={opened[active]} onChange={onEdit} readOnly={locked}
                   onRun={runTests} onSave={() => saveAll().catch(fail)} onReady={onEditorReady}
                   onPaste={info => record({ type: 'paste', path: active, ...info })} />
               </Suspense>
             ) : (
-              <div className="h-full flex items-center justify-center text-[13px] text-cream/35">Open a file on the left.</div>
+              <div className="h-full flex items-center justify-center text-ui text-cream/60">Open a file on the left.</div>
             )}
           </div>
           <TestsPanel tests={tests} running={busy === 'tests'} />
@@ -603,9 +603,9 @@ export default function WorkspaceView({ client, onEnded, onStage, endedLabel = '
         <div className="absolute inset-0 z-20 bg-ink/85 backdrop-blur-[2px] flex items-center justify-center p-6 overflow-y-auto">
           <div className={`${endedDetails ? 'max-w-2xl w-full' : 'max-w-md'} text-center my-auto`}>
             <CheckCircle2 size={30} strokeWidth={1.5} className="mx-auto text-emerald-300" />
-            <p className="mt-4 display text-[26px]">{endedLabel}</p>
+            <p className="mt-4 display text-page">{endedLabel}</p>
             {endedDetails ? <div className="mt-5">{endedDetails}</div> : (
-              <ul className="mt-5 space-y-1 text-[13px] text-cream/65">
+              <ul className="mt-5 space-y-1 text-ui text-cream/80">
                 {(view?.tickets || []).map(t => <li key={t.n}>Ticket {t.n}: {t.status === 'done' ? 'fixed' : (TICKET_STATE[t.status]?.[0] || t.status).toLowerCase()}</li>)}
                 {view?.feature && <li>The feature: {(FEATURE_STATE[view.feature.status]?.[0] || view.feature.status).toLowerCase()}</li>}
               </ul>

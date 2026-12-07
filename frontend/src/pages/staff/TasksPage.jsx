@@ -23,16 +23,16 @@ function BugRow({ b }) {
   const s = b.solves;
   const moved = levelOf(b) !== b.difficulty;
   return (
-    <li className={`flex items-start gap-3 text-[13px] ${s?.retired || !b.validated ? 'opacity-60' : ''}`}>
-      <span className="flex-1 min-w-0 text-slate-800">{b.ticket_title}
-        <span className="block text-[11.5px] text-slate-500">
+    <li className="flex items-start gap-3 text-ui">
+      <span className={`flex-1 min-w-0 ${s?.retired || !b.validated ? 'text-slate-600' : 'text-slate-800'}`}>{b.ticket_title}
+        <span className="block text-caption text-slate-600">
           {b.source === 'forge' ? 'Bug Forge' : 'Written by hand'}
           {b.validated ? ` · in ${b.in_ladders} ${b.in_ladders === 1 ? 'set' : 'sets'}`
             : b.proved ? ' · validated, but it fits no set with the other tickets, so not used' : ' · not validated, not used'}
           {s ? ` · fixed in ${s.solved} of ${s.attempts} interviews (${pct(s.rate)})` : ''}
           {moved ? ` · plays like difficulty ${levelOf(b)} (first estimate ${b.difficulty})` : ''}
         </span>
-        {s?.retired && <span className="block text-[11.5px] text-amber-700">Retired: {s.reason}</span>}
+        {s?.retired && <span className="block text-caption text-amber-700">Retired: {s.reason}</span>}
       </span>
       <Difficulty level={levelOf(b)} />
     </li>
@@ -58,7 +58,7 @@ function Tickets({ t }) {
     <div className="mt-4 space-y-4">
       {groups.map(g => (
         <div key={g.n}>
-          <p className="text-[11.5px] font-semibold uppercase tracking-wide text-slate-500">Ticket {g.n} · difficulty {g.level}
+          <p className="text-caption font-semibold text-slate-700">Ticket {g.n} · difficulty {g.level}
             {g.bugs.length > 1 && <span className={note}> · {g.bugs.length} variants</span>}
             {g.same && <span className={note}> · drawn from the same variants as ticket {g.same}</span>}</p>
           <ol className="mt-1.5 space-y-2">{g.bugs.map(b => <BugRow key={b.id} b={b} />)}</ol>
@@ -66,7 +66,7 @@ function Tickets({ t }) {
       ))}
       {other.length > 0 && (
         <div>
-          <p className="text-[11.5px] font-semibold uppercase tracking-wide text-slate-500">Other bugs</p>
+          <p className="text-caption font-semibold text-slate-700">Other bugs</p>
           <ol className="mt-1.5 space-y-2">{other.sort((a, b) => levelOf(a) - levelOf(b)).map(b => <BugRow key={b.id} b={b} />)}</ol>
         </div>
       )}
@@ -97,14 +97,14 @@ export default function TasksPage() {
       {error && <div className="mb-4"><Notice tone="error">{error}</Notice></div>}
       {data.runner === 'none' && <div className="mb-4"><Notice tone="warning">Coding workspaces need Vercel Sandbox on this server, so they can't be opened here yet.</Notice></div>}
       {data.runner === 'local' && user?.role === 'admin' && <div className="mb-4"><Notice tone="info">This server runs workspaces in local folders (development mode). In production they run in Vercel Sandbox.</Notice></div>}
-      <div className="mb-5 flex flex-wrap items-center gap-3 text-[13px] text-slate-600">
+      <div className="mb-5 flex flex-wrap items-center gap-3 text-ui text-slate-600">
         <label htmlFor="practice-ai" className="font-medium text-slate-700">AI assistant when you try a task</label>
         <select id="practice-ai" className="input w-auto h-9" value={aiPolicy} onChange={e => setAiPolicy(e.target.value)}>
           <option value="pair">Pair: explains and suggests changes</option>
           <option value="explain">Explain: never writes code</option>
           <option value="off">Off</option>
         </select>
-        <span className="text-[12px] text-slate-500">As a recruiter can set it when scheduling. A run you've already started keeps its mode until it ends; trying the other part starts a fresh run.</span>
+        <span className="text-caption text-slate-600">As a recruiter can set it when scheduling. A run you've already started keeps its mode until it ends; trying the other part starts a fresh run.</span>
       </div>
       <div className="grid gap-6 xl:grid-cols-2">
         {data.tasks.map(t => {
@@ -119,13 +119,13 @@ export default function TasksPage() {
                   {opening === `${t.id}:build` ? <Spinner size={14} /> : <Hammer size={13} />} Try the feature</button>
               )}
             </div>}>
-            <div className="flex flex-wrap items-center gap-2 text-[12px] text-slate-600">
+            <div className="flex flex-wrap items-center gap-2 text-caption text-slate-600">
               <Pill tone="slate"><Code2 size={11} className="inline -mt-0.5 mr-1" />{t.stack_label || `${t.stack.language} · ${t.stack.framework}`}</Pill>
               <span className="inline-flex items-center gap-1"><ShieldCheck size={13} className="text-emerald-600" /> {t.bugs.filter(b => b.validated).length} of {t.bugs.length} bugs validated</span>
-              <span className="font-mono text-slate-400">v{t.version} · {t.fingerprint}</span>
+              <span className="font-mono text-slate-500">v{t.version} · {t.fingerprint}</span>
             </div>
             {t.ladders?.validated > 1 && (
-              <p className="mt-3 flex items-start gap-2 text-[12.5px] text-slate-600"><Shuffle size={13} className="mt-0.5 shrink-0 text-brand-600" />
+              <p className="mt-3 flex items-start gap-2 text-ui text-slate-600"><Shuffle size={13} className="mt-0.5 shrink-0 text-brand-600" />
                 <span>Each interview gets one of {t.ladders.usable} proved sets of {t.slots.length} tickets, so a leaked answer doesn't help the next candidate.
                   {t.calibrated_at ? ` Solve rates from ${t.calibration_interviews} graded interview${t.calibration_interviews === 1 ? '' : 's'}.` : ' Difficulties are first estimates until graded interviews give solve rates.'}</span></p>
             )}
@@ -133,14 +133,14 @@ export default function TasksPage() {
             {features.length > 0 && (
               <ol className="mt-4 space-y-2">
                 {features.map(f => (
-                  <li key={f.id} className="flex items-start gap-3 text-[13px]">
-                    <span className="font-mono text-[11px] text-slate-400 pt-0.5">F</span>
-                    <span className="flex-1 text-slate-800">{f.title}<span className="block text-[11.5px] text-slate-500">Feature ticket · {f.mutants} seeded bugs measure the strength of the tests written for it</span></span>
+                  <li key={f.id} className="flex items-start gap-3 text-ui">
+                    <span className="font-mono text-micro text-slate-500 pt-0.5">F</span>
+                    <span className="flex-1 text-slate-800">{f.title}<span className="block text-caption text-slate-600">Feature ticket · {f.mutants} seeded bugs measure the strength of the tests written for it</span></span>
                   </li>
                 ))}
               </ol>
             )}
-            <p className="mt-4 text-[12px] text-slate-500">Tickets open one at a time, each with its own time box. Candidates see only the ticket text; the hidden tests that check each fix never leave the server.{t.ladders?.validated > 1 ? ' Trying the tickets draws a set at random.' : ''}{features.length > 0 ? ' The feature comes after the tickets: a short plan first, then the code and a test.' : ''}</p>
+            <p className="mt-4 text-caption text-slate-600">Tickets open one at a time, each with its own time box. Candidates see only the ticket text; the hidden tests that check each fix never leave the server.{t.ladders?.validated > 1 ? ' Trying the tickets draws a set at random.' : ''}{features.length > 0 ? ' The feature comes after the tickets: a short plan first, then the code and a test.' : ''}</p>
           </Card>
           );
         })}

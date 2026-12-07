@@ -20,14 +20,14 @@ function AdjustmentFields({ value, onChange, minutes, idPrefix = 'a' }) {
         <select id={`${idPrefix}-extra`} className="input" value={value.extra_time || ''} onChange={set('extra_time')}>
           {EXTRA_TIME.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
         </select>
-        {factor > 1 && minutes ? <p className="text-xs text-slate-500 mt-1.5">The interview runs about {Math.ceil(minutes * factor)} minutes, with the same questions.</p> : null}
+        {factor > 1 && minutes ? <p className="text-caption text-slate-600 mt-1.5">The interview runs about {Math.ceil(minutes * factor)} minutes, with the same questions.</p> : null}
       </div>
-      <label className="flex items-start gap-2 text-sm text-slate-700 sm:mt-7">
+      <label className="flex items-start gap-2 text-body text-slate-700 sm:mt-7">
         <input type="checkbox" className="w-4 h-4 mt-0.5 accent-brand-600" checked={Boolean(value.typed_answers)} onChange={set('typed_answers')} />
-        <span>Typed answers <span className="block text-xs text-slate-500">They type instead of speaking. The questions are still spoken and shown.</span></span>
+        <span>Typed answers <span className="block text-caption text-slate-600">They type instead of speaking. The questions are still spoken and shown.</span></span>
       </label>
       <div className="sm:col-span-2">
-        <label htmlFor={`${idPrefix}-note`} className="label">Note for the hiring team <span className="font-normal text-slate-400">(optional, not shown to the candidate)</span></label>
+        <label htmlFor={`${idPrefix}-note`} className="label">Note for the hiring team <span className="font-normal text-slate-500">(optional, not shown to the candidate)</span></label>
         <input id={`${idPrefix}-note`} className="input" maxLength={300} placeholder="e.g. Asked for extra time by email" value={value.note || ''} onChange={set('note')} />
       </div>
     </div>
@@ -162,7 +162,7 @@ export function ScheduleModal({ open, onClose, onScheduled, candidateId: presetC
     return (
       <Modal open={open} onClose={onClose} title="Interview scheduled" footer={<button type="button" className="btn btn-primary" onClick={onClose}>Done</button>}>
         <div className="space-y-4">
-          <p className="text-sm text-slate-600">
+          <p className="text-body text-slate-600">
             <span className="font-medium text-slate-900">{result.interview.candidate_name}</span> · {result.interview.role_title}<br />
             {formatDateTime(result.interview.slot_iso)} · {result.interview.length_minutes || result.interview.duration_minutes} minutes
             {result.interview.accommodations?.labels?.length ? <><br />Arranged: {result.interview.accommodations.labels.join(', ')}</> : null}
@@ -171,10 +171,10 @@ export function ScheduleModal({ open, onClose, onScheduled, candidateId: presetC
           <div>
             <p className="label">Candidate's interview link</p>
             <div className="flex gap-2">
-              <input readOnly value={result.interview.room_url} className="input font-mono text-xs" onFocus={e => e.target.select()} />
+              <input readOnly value={result.interview.room_url} className="input font-mono text-caption" onFocus={e => e.target.select()} />
               <CopyLinkButton url={result.interview.room_url} label="Copy" />
             </div>
-            <p className="text-xs text-slate-500 mt-1.5">The room opens 15 minutes before the start time.</p>
+            <p className="text-caption text-slate-600 mt-1.5">The room opens 15 minutes before the start time.</p>
           </div>
         </div>
       </Modal>
@@ -210,14 +210,14 @@ export function ScheduleModal({ open, onClose, onScheduled, candidateId: presetC
             <option value="">Select a candidate…</option>
             {candidates.map(c => <option key={c.id} value={c.id}>{c.name}{c.email ? ` — ${c.email}` : ' — no email'}</option>)}
           </select>
-          {selected && !selected.email && <p className="text-xs text-rose-600 mt-1.5">This candidate has no email address, so they can't be invited.</p>}
+          {selected && !selected.email && <p className="text-caption text-rose-600 mt-1.5">This candidate has no email address, so they can't be invited.</p>}
         </div>
         <div>
           <label htmlFor="s-role" className="label">Role</label>
           <input id="s-role" className="input" placeholder="e.g. Senior Backend Engineer" value={form.roleTitle || ''} onChange={set('roleTitle')} />
         </div>
         <div>
-          <label htmlFor="s-when" className="label">Date and time <span className="font-normal text-slate-400">({BROWSER_TZ})</span></label>
+          <label htmlFor="s-when" className="label">Date and time <span className="font-normal text-slate-500">({BROWSER_TZ})</span></label>
           <input id="s-when" type="datetime-local" className="input" value={form.slot || ''} onChange={set('slot')} />
         </div>
         <div>
@@ -240,7 +240,7 @@ export function ScheduleModal({ open, onClose, onScheduled, candidateId: presetC
               {formats.map(f => <option key={f.id} value={f.id} disabled={!f.available}>{f.name}{f.available ? '' : ` (needs ${f.waiting_for || 'parts not built yet'})`}</option>)}
             </select>
             {format && (
-              <p className="text-xs text-slate-500 mt-1.5">
+              <p className="text-caption text-slate-600 mt-1.5">
                 {format.stages.map(st => `${st.label} ${st.minutes} min${st.scored ? '' : ' (not scored)'}`).join(' → ')}. {format.summary}
               </p>
             )}
@@ -253,7 +253,7 @@ export function ScheduleModal({ open, onClose, onScheduled, candidateId: presetC
               {tasks.map(t => <option key={t.id} value={t.id}>{t.title} ({t.stack})</option>)}
             </select>
             {tasks.find(t => t.id === taskId)?.summary && (
-              <p className="text-xs text-slate-500 mt-1.5">{tasks.find(t => t.id === taskId).summary} Every task here is validated for this format.</p>
+              <p className="text-caption text-slate-600 mt-1.5">{tasks.find(t => t.id === taskId).summary} Every task here is validated for this format.</p>
             )}
           </div>
         )}
@@ -265,23 +265,23 @@ export function ScheduleModal({ open, onClose, onScheduled, candidateId: presetC
               <option value="explain">Explain: explains code and errors, never writes code</option>
               <option value="off">Off: no assistant</option>
             </select>
-            <p className="text-xs text-slate-500 mt-1.5">Every message and suggested change is logged for reviewers. The assistant never sees the hidden tests or which bugs were planted.</p>
+            <p className="text-caption text-slate-600 mt-1.5">Every message and suggested change is logged for reviewers. The assistant never sees the hidden tests or which bugs were planted.</p>
           </div>
         )}
         {!jobId && (
           <div className="sm:col-span-2">
-            <label htmlFor="s-jd" className="label">Role details <span className="font-normal text-slate-400">(optional, used when scoring)</span></label>
+            <label htmlFor="s-jd" className="label">Role details <span className="font-normal text-slate-500">(optional, used when scoring)</span></label>
             <textarea id="s-jd" rows={3} className="input" placeholder="Skills and responsibilities the role needs…" value={form.jd || ''} onChange={set('jd')} />
-            <p className="text-xs text-slate-500 mt-1.5">Interviews that aren't for a job post use the general interview kit: the same questions on experience, problem solving, ownership, communication and learning for everyone.</p>
+            <p className="text-caption text-slate-600 mt-1.5">Interviews that aren't for a job post use the general interview kit: the same questions on experience, problem solving, ownership, communication and learning for everyone.</p>
           </div>
         )}
         <details className="sm:col-span-2 border border-slate-200 px-4 py-3" open={Boolean(form.adjust?.extra_time || form.adjust?.typed_answers)}>
-          <summary className="cursor-pointer text-sm font-medium text-slate-800">Adjustments for the candidate <span className="font-normal text-slate-500">(optional)</span></summary>
-          <p className="text-xs text-slate-500 mt-1.5 mb-3">If the candidate asked for an accommodation. You can also set these later, until the interview starts; the invitation tells candidates to reply to ask for one.</p>
+          <summary className="cursor-pointer text-body font-medium text-slate-800">Adjustments for the candidate <span className="font-normal text-slate-600">(optional)</span></summary>
+          <p className="text-caption text-slate-600 mt-1.5 mb-3">If the candidate asked for an accommodation. You can also set these later, until the interview starts; the invitation tells candidates to reply to ask for one.</p>
           <AdjustmentFields value={form.adjust || {}} onChange={(adjust) => setForm(f => ({ ...f, adjust }))}
             minutes={format && !format.flexible ? format.minutes : Number(form.duration) || 30} idPrefix="s" />
         </details>
-        <label className="sm:col-span-2 flex items-center gap-2 text-sm text-slate-700">
+        <label className="sm:col-span-2 flex items-center gap-2 text-body text-slate-700">
           <input type="checkbox" className="w-4 h-4 accent-brand-600" checked={Boolean(form.sendInvite)} onChange={set('sendInvite')} />
           Email the invitation to the candidate
         </label>
@@ -318,10 +318,10 @@ export function RescheduleModal({ interview, onClose, onDone }) {
       <div className="space-y-4">
         {error && <Notice tone="error">{error}</Notice>}
         <div>
-          <label htmlFor="r-when" className="label">New date and time <span className="font-normal text-slate-400">({BROWSER_TZ})</span></label>
+          <label htmlFor="r-when" className="label">New date and time <span className="font-normal text-slate-500">({BROWSER_TZ})</span></label>
           <input id="r-when" type="datetime-local" className="input" value={slot} onChange={e => setSlot(e.target.value)} />
         </div>
-        <label className="flex items-center gap-2 text-sm text-slate-700">
+        <label className="flex items-center gap-2 text-body text-slate-700">
           <input type="checkbox" className="w-4 h-4 accent-brand-600" checked={notify} onChange={e => setNotify(e.target.checked)} />
           Email the candidate the new time
         </label>
@@ -354,9 +354,9 @@ export function AdjustmentsModal({ interview, onClose, onDone }) {
       </>}>
       <div className="space-y-4">
         {error && <Notice tone="error">{error}</Notice>}
-        <p className="text-sm text-slate-600">Accommodations apply to this interview only. Typed and spoken answers are rated the same way, and extra time gives more time for the same questions.</p>
+        <p className="text-body text-slate-600">Accommodations apply to this interview only. Typed and spoken answers are rated the same way, and extra time gives more time for the same questions.</p>
         <AdjustmentFields value={value} onChange={setValue} minutes={interview.duration_minutes} idPrefix="m" />
-        <label className="flex items-center gap-2 text-sm text-slate-700">
+        <label className="flex items-center gap-2 text-body text-slate-700">
           <input type="checkbox" className="w-4 h-4 accent-brand-600" checked={notify} onChange={e => setNotify(e.target.checked)} />
           Email the candidate the updated invitation
         </label>
@@ -416,12 +416,12 @@ export function RecruiterActions({ iv, onChanged, onMessage }) {
             <>
               <div className="fixed inset-0 z-10" onClick={() => setMenu(null)} />
               <div className="fixed w-48 card py-1 z-20 shadow-lg" style={menu}>
-                {upcoming && <a href={`/interview/${iv.room_id}?as=candidate`} target="_blank" rel="noreferrer" className="flex items-center gap-2 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"><ExternalLink size={14} /> Open candidate view</a>}
-                {upcoming && <button type="button" className="w-full flex items-center gap-2 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
+                {upcoming && <a href={`/interview/${iv.room_id}?as=candidate`} target="_blank" rel="noreferrer" className="flex items-center gap-2 px-3 py-2 text-body text-slate-700 hover:bg-slate-50"><ExternalLink size={14} /> Open candidate view</a>}
+                {upcoming && <button type="button" className="w-full flex items-center gap-2 px-3 py-2 text-body text-slate-700 hover:bg-slate-50"
                   onClick={() => run(async () => { const d = await api(`/api/interviews/${iv.room_id}/resend-invite`, { method: 'POST' }); return emailOutcome(d.email) || { tone: 'success', text: 'Invitation resent.' }; })}><Mail size={14} /> Resend invitation</button>}
-                <button type="button" className="w-full flex items-center gap-2 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50" onClick={() => { setMenu(null); setRescheduling(true); }}><CalendarClock size={14} /> Reschedule</button>
-                {upcoming && <button type="button" className="w-full flex items-center gap-2 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50" onClick={() => { setMenu(null); setAdjusting(true); }}><Accessibility size={14} /> Adjustments</button>}
-                <button type="button" className="w-full flex items-center gap-2 px-3 py-2 text-sm text-rose-600 hover:bg-rose-50"
+                <button type="button" className="w-full flex items-center gap-2 px-3 py-2 text-body text-slate-700 hover:bg-slate-50" onClick={() => { setMenu(null); setRescheduling(true); }}><CalendarClock size={14} /> Reschedule</button>
+                {upcoming && <button type="button" className="w-full flex items-center gap-2 px-3 py-2 text-body text-slate-700 hover:bg-slate-50" onClick={() => { setMenu(null); setAdjusting(true); }}><Accessibility size={14} /> Adjustments</button>}
+                <button type="button" className="w-full flex items-center gap-2 px-3 py-2 text-body text-rose-600 hover:bg-rose-50"
                   onClick={() => run(async () => { const d = await api(`/api/interviews/${iv.room_id}/cancel`, { method: 'POST', body: { notify: true } }); return { tone: 'success', text: d.email?.status === 'sent' ? 'Interview cancelled and the candidate was notified.' : 'Interview cancelled.' }; },
                     `Cancel the interview with ${iv.candidate_name}? They'll be emailed if email is set up.`)}><XCircle size={14} /> Cancel interview</button>
               </div>
@@ -442,9 +442,9 @@ export function InterviewTable({ interviews, mode = 'recruiter', onChanged, onMe
   if (!interviews.length) return empty || null;
   return (
     <div className="overflow-x-auto">
-      <table className="w-full text-sm">
+      <table className="w-full text-body">
         <thead>
-          <tr className="text-left text-xs font-medium text-slate-500 border-b border-slate-100">
+          <tr className="text-left text-caption font-medium text-slate-600 border-b border-slate-100">
             <th className="px-5 py-2.5">Candidate</th>
             <th className="px-3 py-2.5 hidden md:table-cell">Role</th>
             <th className="px-3 py-2.5">When</th>
@@ -459,25 +459,25 @@ export function InterviewTable({ interviews, mode = 'recruiter', onChanged, onMe
             <tr key={iv.room_id} className="hover:bg-slate-50/60">
               <td className="px-5 py-3">
                 <p className="font-medium text-slate-900">{iv.candidate_name}</p>
-                <p className="text-xs text-slate-500 truncate max-w-[220px]">{iv.candidate_email || 'No email'}</p>
+                <p className="text-caption text-slate-600 truncate max-w-[220px]">{iv.candidate_email || 'No email'}</p>
               </td>
               <td className="px-3 py-3 hidden md:table-cell text-slate-600">{iv.role_title}</td>
               <td className="px-3 py-3 whitespace-nowrap">
                 <p className="text-slate-900">{formatDateTime(iv.slot_iso)}</p>
-                <p className="text-xs text-slate-500">{iv.slot_iso ? relativeTime(iv.slot_iso) : ''} · {iv.length_minutes || iv.duration_minutes} min</p>
-                {iv.accommodations?.labels?.length ? <p className="text-xs text-signal-600 mt-0.5">{iv.accommodations.labels.join(' · ')}</p> : null}
+                <p className="text-caption text-slate-600">{iv.slot_iso ? relativeTime(iv.slot_iso) : ''} · {iv.length_minutes || iv.duration_minutes} min</p>
+                {iv.accommodations?.labels?.length ? <p className="text-caption text-signal-700 mt-0.5">{iv.accommodations.labels.join(' · ')}</p> : null}
               </td>
               <td className="px-3 py-3">
                 <StatusBadge status={iv.status} />
                 {mode === 'recruiter' && (iv.status === 'SCHEDULED' || iv.status === 'WAITING') && iv.invite_status && iv.invite_status !== 'sent' && (
-                  <p className="text-xs text-amber-600 mt-1">{iv.invite_status === 'skipped' ? 'Invite not sent' : 'Invite not delivered'}</p>
+                  <p className="text-caption text-amber-600 mt-1">{iv.invite_status === 'skipped' ? 'Invite not sent' : 'Invite not delivered'}</p>
                 )}
                 {mode === 'recruiter' && iv.status === 'COMPLETED' && <div className="mt-1"><DecisionBadge decision={iv.decision?.decision} /></div>}
               </td>
               {mode === 'manager' && (
                 <td className="px-3 py-3 hidden sm:table-cell">
-                  {iv.ai_recommendation ? <><RecommendationBadge value={iv.ai_recommendation} />{iv.ai_score != null && <span className="ml-2 text-xs text-slate-500 tabular-nums">{iv.ai_score}/100</span>}</>
-                    : <span className="text-xs text-slate-400">{iv.evaluation_status === 'pending' ? 'Evaluating…' : '—'}</span>}
+                  {iv.ai_recommendation ? <><RecommendationBadge value={iv.ai_recommendation} />{iv.ai_score != null && <span className="ml-2 text-caption text-slate-600 tabular-nums">{iv.ai_score}/100</span>}</>
+                    : <span className="text-caption text-slate-500">{iv.evaluation_status === 'pending' ? 'Evaluating…' : '—'}</span>}
                 </td>
               )}
               {mode === 'manager' && <td className="px-3 py-3"><DecisionBadge decision={iv.decision?.decision} /></td>}

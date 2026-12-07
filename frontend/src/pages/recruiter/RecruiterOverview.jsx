@@ -20,7 +20,7 @@ function HiringWorkCard() {
           <ul className="divide-y divide-slate-100">
             {h.open_requests.slice(0, 5).map(r => (
               <li key={r.id} className="flex items-center gap-3 px-5 py-3">
-                <div className="flex-1 min-w-0"><p className="font-medium text-slate-900 truncate">{r.title}</p><p className="text-xs text-slate-500">From {r.requested_by.name} · {relativeTime(r.created_at)}</p></div>
+                <div className="flex-1 min-w-0"><p className="font-medium text-slate-900 truncate">{r.title}</p><p className="text-caption text-slate-600">From {r.requested_by.name} · {relativeTime(r.created_at)}</p></div>
                 {r.priority !== 'normal' && <PriorityBadge priority={r.priority} />}
                 <Link to="/recruiter/jobs" className="btn btn-secondary btn-sm">Start</Link>
               </li>
@@ -35,7 +35,7 @@ function HiringWorkCard() {
             {h.recent_applications.map(a => (
               <li key={a.id}>
                 <Link to={`/recruiter/applications/${a.id}`} className="flex items-center gap-3 px-5 py-3 hover:bg-slate-50">
-                  <div className="flex-1 min-w-0"><p className="font-medium text-slate-900 truncate">{a.name}</p><p className="text-xs text-slate-500 truncate">{a.job?.title} · {relativeTime(a.created_at)}</p></div>
+                  <div className="flex-1 min-w-0"><p className="font-medium text-slate-900 truncate">{a.name}</p><p className="text-caption text-slate-600 truncate">{a.job?.title} · {relativeTime(a.created_at)}</p></div>
                   <MatchBadge screening={a.screening} />
                 </Link>
               </li>
@@ -83,7 +83,7 @@ export default function RecruiterOverview() {
         <div className="mb-6"><Notice tone="warning">Email isn't set up on the server, so interview invitations aren't delivered. Copy each interview link and send it to the candidate yourself, or ask your admin to configure SMTP.</Notice></div>
       )}
 
-      <InkStrip caption="Fig. 01 / Recruiting pipeline" items={[
+      <InkStrip caption="Recruiting pipeline" items={[
         { label: 'Interviews today', value: c.today, hint: 'Scheduled for today', onClick: () => navigate('/recruiter/interviews') },
         { label: 'Upcoming', value: c.upcoming, hint: 'Interviews ahead', onClick: () => navigate('/recruiter/interviews') },
         { label: 'To schedule', value: c.unscheduled_candidates, hint: `${c.candidates} candidates in total`, onClick: () => navigate('/recruiter/candidates') },
@@ -101,10 +101,10 @@ export default function RecruiterOverview() {
             <ul className="divide-y divide-slate-100">
               {summary.today.map(iv => (
                 <li key={iv.room_id} className="flex items-center gap-4 px-5 py-3">
-                  <div className="w-16 shrink-0 text-sm font-semibold text-slate-900 tabular-nums">{formatTime(iv.slot_iso)}</div>
+                  <div className="w-16 shrink-0 text-body font-semibold text-slate-900 tabular-nums">{formatTime(iv.slot_iso)}</div>
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-slate-900 truncate">{iv.candidate_name}</p>
-                    <p className="text-xs text-slate-500 truncate">{iv.role_title} · {iv.duration_minutes} min</p>
+                    <p className="text-body font-medium text-slate-900 truncate">{iv.candidate_name}</p>
+                    <p className="text-caption text-slate-600 truncate">{iv.role_title} · {iv.duration_minutes} min</p>
                   </div>
                   <StatusBadge status={iv.status} />
                   <CopyLinkButton url={iv.room_url} label="Link" />
@@ -125,8 +125,8 @@ export default function RecruiterOverview() {
                     {iv.status === 'MISSED' ? <UserX size={14} /> : <MailWarning size={14} />}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-slate-900 truncate">{iv.candidate_name}</p>
-                    <p className="text-xs text-slate-500">
+                    <p className="text-body font-medium text-slate-900 truncate">{iv.candidate_name}</p>
+                    <p className="text-caption text-slate-600">
                       {iv.status === 'MISSED' ? `Missed ${iv.slot_iso ? relativeTime(iv.slot_iso) : 'interview'} — reschedule or cancel`
                         : iv.status === 'INTERRUPTED' ? 'Session was interrupted — close or let them rejoin'
                         : 'Invitation not delivered — share the link'}
@@ -134,7 +134,7 @@ export default function RecruiterOverview() {
                   </div>
                 </li>
               ))}
-              <li className="px-5 py-2.5"><Link to="/recruiter/interviews" className="text-sm font-medium text-brand-600 hover:text-brand-700">Manage interviews →</Link></li>
+              <li className="px-5 py-2.5"><Link to="/recruiter/interviews" className="text-body font-medium text-brand-700 hover:text-brand-800">Manage interviews →</Link></li>
             </ul>
           )}
         </Card>
@@ -145,8 +145,8 @@ export default function RecruiterOverview() {
               {summary.upcoming.slice(0, 6).map(iv => (
                 <li key={iv.room_id} className="flex items-center gap-4 px-5 py-3">
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-slate-900 truncate">{iv.candidate_name} <span className="font-normal text-slate-500">· {iv.role_title}</span></p>
-                    <p className="text-xs text-slate-500">{formatDateTime(iv.slot_iso)} ({relativeTime(iv.slot_iso)})</p>
+                    <p className="text-body font-medium text-slate-900 truncate">{iv.candidate_name} <span className="font-normal text-slate-600">· {iv.role_title}</span></p>
+                    <p className="text-caption text-slate-600">{formatDateTime(iv.slot_iso)} ({relativeTime(iv.slot_iso)})</p>
                   </div>
                   <StatusBadge status={iv.status} />
                   <ObserveLink iv={iv} />
@@ -162,8 +162,8 @@ export default function RecruiterOverview() {
               {summary.recent_decisions.slice(0, 6).map(iv => (
                 <li key={iv.room_id} className="px-5 py-3 flex items-center gap-3">
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-slate-900 truncate">{iv.candidate_name}</p>
-                    <p className="text-xs text-slate-500 truncate">{iv.role_title} · by {iv.decision.decided_by_name}</p>
+                    <p className="text-body font-medium text-slate-900 truncate">{iv.candidate_name}</p>
+                    <p className="text-caption text-slate-600 truncate">{iv.role_title} · by {iv.decision.decided_by_name}</p>
                   </div>
                   <DecisionBadge decision={iv.decision.decision} />
                 </li>

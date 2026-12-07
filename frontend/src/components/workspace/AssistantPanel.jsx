@@ -18,7 +18,7 @@ const MODE = {
 
 const STATUS = {
   applied: ['Applied', 'text-emerald-300'],
-  dismissed: ['Dismissed', 'text-cream/40'],
+  dismissed: ['Dismissed', 'text-cream/60'],
   stale: ['Not applied: your file had changed', 'text-amber-300'],
 };
 
@@ -37,9 +37,9 @@ function Diff({ find, replace }) {
     ...a.slice(a.length - end, a.length - end + 2).map(t => [' ', t]),
   ];
   return (
-    <div className="font-mono text-[11px] leading-[1.65] overflow-x-auto">
+    <div className="font-mono text-micro leading-[1.65] overflow-x-auto">
       {rows.map(([sign, t], i) => (
-        <div key={i} className={`whitespace-pre ${sign === '-' ? 'bg-rose-500/[0.12] text-rose-200' : sign === '+' ? 'bg-emerald-500/[0.12] text-emerald-200' : 'text-cream/40'}`}>
+        <div key={i} className={`whitespace-pre ${sign === '-' ? 'bg-rose-500/[0.12] text-rose-200' : sign === '+' ? 'bg-emerald-500/[0.12] text-emerald-200' : 'text-cream/60'}`}>
           <span className="inline-block w-5 text-center select-none opacity-60">{sign}</span>{t || ' '}
         </div>
       ))}
@@ -51,27 +51,27 @@ function Suggestion({ patch, busy, disabled, onApply, onDismiss }) {
   const [label, tone] = STATUS[patch.status] || [];
   return (
     <div className="mt-2.5 rounded-[8px] border border-white/[0.09] bg-black/25 overflow-hidden">
-      <div className="flex items-center gap-1.5 px-3 h-8 border-b border-white/[0.06] font-mono text-[9.5px] uppercase tracking-[0.12em] text-cream/45">
+      <div className="eyebrow flex items-center gap-1.5 px-3 h-8 border-b border-white/[0.06] text-cream/60">
         <PencilLine size={11} className="shrink-0" /> Suggested change
-        <span className="normal-case tracking-normal font-sans text-[11.5px] text-cream/60 truncate">· {patch.path}</span>
+        <span className="normal-case font-normal tracking-normal font-sans text-caption text-cream/60 truncate">· {patch.path}</span>
       </div>
       <div className="py-1.5 max-h-60 overflow-y-auto"><Diff find={patch.find} replace={patch.replace} /></div>
-      {patch.why && <p className="px-3 pb-2 text-[12px] leading-relaxed text-cream/60">{patch.why}</p>}
+      {patch.why && <p className="px-3 pb-2 text-caption leading-relaxed text-cream/60">{patch.why}</p>}
       <div className="flex items-center gap-2 px-3 py-2 border-t border-white/[0.06]">
         {patch.status === 'offered' ? (
           <>
             <button type="button" onClick={onApply} disabled={disabled || busy}
-              className="h-7 px-2.5 inline-flex items-center gap-1.5 bg-emerald-500/90 hover:bg-emerald-400 text-ink font-mono text-[10px] uppercase tracking-[0.12em] disabled:opacity-40">
+              className="h-7 px-2.5 inline-flex items-center gap-1.5 bg-emerald-500/90 hover:bg-emerald-400 text-ink text-caption font-medium disabled:opacity-40">
               {busy ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />} Apply
             </button>
             <button type="button" onClick={onDismiss} disabled={disabled || busy}
-              className="h-7 px-2.5 inline-flex items-center gap-1.5 border border-white/15 hover:border-white/35 text-cream/70 font-mono text-[10px] uppercase tracking-[0.12em] disabled:opacity-40">
+              className="h-7 px-2.5 inline-flex items-center gap-1.5 border border-white/15 hover:border-white/35 text-cream/80 text-caption font-medium disabled:opacity-40">
               <X size={12} /> Dismiss
             </button>
-            <span className="ml-auto text-[11px] text-cream/35">Read it before applying.</span>
+            <span className="ml-auto text-micro text-cream/60">Read it before applying.</span>
           </>
         ) : (
-          <span className={`text-[12px] ${tone}`}>
+          <span className={`text-caption ${tone}`}>
             {label}{patch.status === 'applied' && patch.lines ? ` to ${lineSpan(patch.lines)}. Undo works as usual.` : ''}
           </span>
         )}
@@ -97,31 +97,31 @@ function Hypothesis({ summary, client, onResponse, disabled }) {
   };
   return (
     <div className="px-4 py-3 border-b border-white/[0.07]">
-      <p className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-cream/40 flex items-center gap-1.5">
+      <p className="text-caption text-cream/60 flex items-center gap-1.5">
         <Lightbulb size={11} className={current ? 'text-signal-300' : 'text-amber-300'} /> Your hypothesis · ticket {summary.ticket}
       </p>
       {current && !editing ? (
         <div className="mt-1.5 flex items-start gap-2">
-          <p className="flex-1 text-[12.5px] leading-relaxed text-cream/80 border-l-2 border-signal-300/40 pl-2.5">{current}</p>
-          {!disabled && <button type="button" onClick={() => { setText(current); setEditing(true); }} className="font-mono text-[10px] uppercase tracking-[0.12em] text-cream/40 hover:text-cream">Revise</button>}
+          <p className="flex-1 text-ui leading-relaxed text-cream/80 border-l-2 border-signal-300/40 pl-2.5">{current}</p>
+          {!disabled && <button type="button" onClick={() => { setText(current); setEditing(true); }} className="text-ui font-medium text-cream/60 hover:text-cream">Revise</button>}
         </div>
       ) : (
         <form onSubmit={save} className="mt-1.5">
-          <p className="text-[11.5px] leading-relaxed text-cream/45">
+          <p className="text-caption leading-relaxed text-cream/60">
             What do you think is wrong, and where? {summary.mode === 'pair'
               ? 'Suggested changes unlock once you’ve written it.'
               : 'Until you write it, the assistant answers “where’s the bug?” with a question.'}
           </p>
           <textarea value={text} onChange={e => setText(e.target.value)} rows={2} maxLength={600} disabled={disabled || saving}
             placeholder="For example: the total is wrong because the discount is applied after tax"
-            className="mt-2 w-full resize-none bg-black/30 border border-white/10 focus:border-signal-300/50 rounded-[6px] px-2.5 py-1.5 text-[12.5px] text-cream placeholder:text-cream/25 outline-none" />
-          {error && <p className="mt-1 text-[11.5px] text-rose-300">{error}</p>}
+            className="mt-2 w-full resize-none bg-black/30 border border-white/10 focus:border-signal-300/50 rounded-[6px] px-2.5 py-1.5 text-ui text-cream placeholder:text-cream/60 outline-none" />
+          {error && <p className="mt-1 text-caption text-rose-300">{error}</p>}
           <div className="mt-1.5 flex items-center gap-2">
             <button type="submit" disabled={disabled || saving || text.trim().length < 15}
-              className="h-7 px-2.5 inline-flex items-center gap-1.5 border border-signal-300/40 hover:border-signal-300/70 text-signal-100 font-mono text-[10px] uppercase tracking-[0.12em] disabled:opacity-40">
+              className="h-7 px-2.5 inline-flex items-center gap-1.5 border border-signal-300/40 hover:border-signal-300/70 text-signal-100 text-caption font-medium disabled:opacity-40">
               {saving ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />} Save hypothesis
             </button>
-            {editing && <button type="button" onClick={() => setEditing(false)} className="font-mono text-[10px] uppercase tracking-[0.12em] text-cream/40 hover:text-cream">Cancel</button>}
+            {editing && <button type="button" onClick={() => setEditing(false)} className="text-ui font-medium text-cream/60 hover:text-cream">Cancel</button>}
           </div>
         </form>
       )}
@@ -180,14 +180,14 @@ export default function AssistantPanel({ client, summary, disabled, getContext, 
 
   return (
     <aside className={`min-h-0 flex flex-col bg-ink-2 border-l border-white/[0.07] ${className}`} aria-label="AI assistant">
-      <div className="flex items-center gap-2 px-4 h-9 border-b border-white/[0.07] font-mono text-[9.5px] uppercase tracking-[0.14em] text-cream/45 shrink-0">
+      <div className="eyebrow flex items-center gap-2 px-4 h-9 border-b border-white/[0.07] text-cream/60 shrink-0">
         <Sparkles size={11} className="text-signal-300" /> AI assistant · {mode.label}
-        <span className={`ml-auto normal-case tracking-normal font-sans text-[12px] tabular-nums ${left <= 3 ? 'text-amber-300' : 'text-cream/55'}`} title={building ? 'Messages left for the feature' : 'Messages left in this exercise'}>
+        <span className={`ml-auto normal-case font-normal tracking-normal font-sans text-caption tabular-nums ${left <= 3 ? 'text-amber-300' : 'text-cream/60'}`} title={building ? 'Messages left for the feature' : 'Messages left in this exercise'}>
           {left} of {summary.max_messages} left
         </span>
-        {onClose && <button type="button" onClick={onClose} aria-label="Hide the assistant" className="text-cream/40 hover:text-cream"><X size={13} /></button>}
+        {onClose && <button type="button" onClick={onClose} aria-label="Hide the assistant" className="text-cream/60 hover:text-cream"><X size={13} /></button>}
       </div>
-      <p className="px-4 py-2 text-[11.5px] leading-relaxed text-cream/45 border-b border-white/[0.05] shrink-0">
+      <p className="px-4 py-2 text-caption leading-relaxed text-cream/60 border-b border-white/[0.05] shrink-0">
         {mode.rule}{locked ? (building ? ' Suggested changes unlock once you save your plan, on the left.'
           : ' Suggested changes unlock once you write your hypothesis.') : ''}
       </p>
@@ -195,7 +195,7 @@ export default function AssistantPanel({ client, summary, disabled, getContext, 
 
       <div ref={scroller} className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-5" aria-live="polite">
         {!exchanges.length && !sending && (
-          <div className="text-[12px] leading-relaxed text-cream/40 space-y-2 pt-1">
+          <div className="text-caption leading-relaxed text-cream/60 space-y-2 pt-1">
             <p>Ask about what the code does, what a failing test means, or how a library works.</p>
             <p>{building
               ? 'The assistant sees the feature’s ticket, your plan, the file list, your open file and selection, and your last test run. It can be wrong.'
@@ -205,15 +205,15 @@ export default function AssistantPanel({ client, summary, disabled, getContext, 
         {exchanges.map((ex, i) => (
           <div key={ex.label}>
             {ex.stage === 'build' && i > 0 && exchanges[i - 1].stage !== 'build' && (
-              <p className="mb-4 flex items-center gap-2 font-mono text-[9.5px] uppercase tracking-[0.12em] text-cream/35">
+              <p className="eyebrow mb-4 flex items-center gap-2 text-cream/60">
                 <span className="h-px flex-1 bg-white/[0.08]" /> The feature <span className="h-px flex-1 bg-white/[0.08]" />
               </p>
             )}
             <div className="flex justify-end">
-              <p className="max-w-[90%] rounded-[10px] rounded-br-[3px] bg-brand-500/[0.14] border border-brand-400/20 px-3 py-2 text-[12.5px] leading-relaxed text-cream/90 whitespace-pre-wrap">{ex.message}</p>
+              <p className="max-w-[90%] rounded-[10px] rounded-br-[3px] bg-brand-500/[0.14] border border-brand-400/20 px-3 py-2 text-ui leading-relaxed text-cream whitespace-pre-wrap">{ex.message}</p>
             </div>
-            <div className="mt-2 text-[12.5px] leading-relaxed text-cream/80 space-y-1">
-              <p className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-cream/35 flex items-center gap-1.5">
+            <div className="mt-2 text-ui leading-relaxed text-cream/80 space-y-1">
+              <p className="text-caption text-cream/60 flex items-center gap-1.5">
                 <Sparkles size={10} /> {ex.label}{ex.withheld ? (ex.stage === 'build' ? ' · held back until your plan' : ' · held back until your hypothesis') : ''}
               </p>
               <RichReply text={ex.reply || ''} />
@@ -227,24 +227,24 @@ export default function AssistantPanel({ client, summary, disabled, getContext, 
         {sending && (
           <div>
             <div className="flex justify-end">
-              <p className="max-w-[90%] rounded-[10px] rounded-br-[3px] bg-brand-500/[0.08] border border-brand-400/15 px-3 py-2 text-[12.5px] text-cream/60 whitespace-pre-wrap">{sending}</p>
+              <p className="max-w-[90%] rounded-[10px] rounded-br-[3px] bg-brand-500/[0.08] border border-brand-400/15 px-3 py-2 text-ui text-cream/60 whitespace-pre-wrap">{sending}</p>
             </div>
-            <p className="mt-2 inline-flex items-center gap-2 text-[12px] text-cream/45"><Loader2 size={12} className="animate-spin" /> Thinking…</p>
+            <p className="mt-2 inline-flex items-center gap-2 text-caption text-cream/60"><Loader2 size={12} className="animate-spin" /> Thinking…</p>
           </div>
         )}
       </div>
 
       <form onSubmit={send} className="border-t border-white/[0.07] p-3 shrink-0">
-        {error && <p role="alert" className="mb-2 text-[12px] leading-snug text-rose-300">{error}</p>}
+        {error && <p role="alert" className="mb-2 text-caption leading-snug text-rose-300">{error}</p>}
         <textarea value={draft} onChange={e => setDraft(e.target.value)} rows={3} maxLength={1500}
           disabled={disabled || !left}
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
           placeholder={left ? 'Ask about the code, an error or a test…' : 'You’ve used all your messages to the assistant.'}
-          className="w-full resize-none bg-black/30 border border-white/10 focus:border-brand-400/60 rounded-[8px] px-3 py-2 text-[12.5px] text-cream placeholder:text-cream/30 outline-none disabled:opacity-50" />
+          className="w-full resize-none bg-black/30 border border-white/10 focus:border-brand-400/60 rounded-[8px] px-3 py-2 text-ui text-cream placeholder:text-cream/60 outline-none disabled:opacity-50" />
         <div className="mt-2 flex items-center gap-3">
-          <p className="flex-1 text-[11px] leading-snug text-cream/35">Sends your open file, selection and last test run. Your conversation is part of the interview record.</p>
+          <p className="flex-1 text-micro leading-snug text-cream/60">Sends your open file, selection and last test run. Your conversation is part of the interview record.</p>
           <button type="submit" disabled={disabled || !!sending || !left || !draft.trim()}
-            className="h-8 px-3 inline-flex items-center gap-1.5 bg-brand-500 hover:bg-brand-400 text-white font-mono text-[10.5px] uppercase tracking-[0.12em] disabled:opacity-40">
+            className="h-8 px-3 inline-flex items-center gap-1.5 bg-brand-500 hover:bg-brand-400 text-ink text-caption font-medium disabled:opacity-40">
             {sending ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />} Ask
           </button>
         </div>

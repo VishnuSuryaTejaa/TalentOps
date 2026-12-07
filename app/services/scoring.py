@@ -161,8 +161,7 @@ def recommend(results: dict[str, dict[str, Any]], competencies: list[dict[str, A
         reasons.append(f"Must-have “{name(c)}” couldn't be measured: {results[c['id']].get('caveat') or 'not graded'}."
                        if measured(c) else f"No verifiable evidence for must-have “{name(c)}”.")
     for c in unsure:
-        reasons.append(f"Must-have “{name(c)}” is uncertain: "
-                       f"{results[c['id']].get('caveat') if measured(c) else judges_unsure(results[c['id']])}.")
+        reasons.append(f"Must-have “{name(c)}” is uncertain: {why_unsure(results[c['id']])}.")
     if summary.get("evidenced_weight", 1) < MIN_EVIDENCED_WEIGHT:
         reasons.append(f"Only {round(summary['evidenced_weight'] * 100)}% of the scorecard's weight has evidence.")
     if reasons:
@@ -191,6 +190,13 @@ def judges_unsure(r: dict[str, Any]) -> str:
         return f"the judges disagree ({' · '.join(rated)})"
     judges = int(r.get("judges") or len(r.get("votes") or []))
     return f"only {len(rated)} of {_n(judges, 'judge')} found evidence" + (f" (rated {rated[0]})" if rated else "")
+
+
+def why_unsure(r: dict[str, Any]) -> str:
+    """Why a rating has low confidence, in words: the grader's caveat when the tests couldn't measure the
+    work cleanly, otherwise what the judges did. A rating blended from tests and answers can be uncertain
+    because of the judges alone, so this never returns nothing."""
+    return r.get("caveat") or judges_unsure(r)
 
 
 def needs_human_review(results: dict[str, dict[str, Any]], competencies: list[dict[str, Any]],

@@ -3,8 +3,8 @@ import { LayoutDashboard, Users, CalendarClock, ClipboardCheck, Scale, ServerCog
 import { Link, navigate } from '../lib/router';
 import { useAuth } from '../lib/auth';
 import { API_BASE } from '../lib/api';
-import { Avatar, ShellContext } from '../components/ui';
-import { BrandMark, LiveClock, idx } from '../components/visuals';
+import { Avatar } from '../components/ui';
+import { BrandMark, LiveClock } from '../components/visuals';
 
 const RECRUITING = [
   { to: '/recruiter', label: 'Overview', icon: LayoutDashboard, exact: true },
@@ -46,25 +46,22 @@ function isActive(item, path) {
 }
 
 function NavList({ role, path, onNavigate }) {
-  let n = 0;
   return (
     <nav className="flex-1 overflow-y-auto px-3 py-5 space-y-7" aria-label="Main">
       {NAV[role].map((group, gi) => (
         <div key={gi}>
-          <p className="px-3 mb-2 font-mono text-[9.5px] uppercase tracking-[0.16em] text-cream/35">{group.section}</p>
+          <p className="eyebrow px-3 mb-2 text-cream/60">{group.section}</p>
           <ul className="space-y-px">
             {group.items.map(item => {
-              n += 1;
               const active = isActive(item, path);
               const Icon = item.icon;
               return (
                 <li key={item.to}>
                   <Link to={item.to} onClick={onNavigate} aria-current={active ? 'page' : undefined}
-                    className={`group relative flex items-center gap-3 rounded-[9px] px-3 h-9 text-[13px] transition-colors ${active ? 'bg-white/[0.07] text-cream' : 'text-cream/55 hover:text-cream hover:bg-white/[0.035]'}`}>
+                    className={`group relative flex items-center gap-3 rounded-[9px] px-3 h-9 text-ui transition-colors ${active ? 'bg-white/[0.07] text-cream' : 'text-cream/80 hover:text-cream hover:bg-white/[0.035]'}`}>
                     <span className={`absolute left-0 top-2 bottom-2 w-[2px] rounded-full bg-brand-500 transition-opacity ${active ? 'opacity-100' : 'opacity-0'}`} />
-                    <Icon size={15} strokeWidth={1.7} className={active ? 'text-brand-400' : 'text-cream/40 group-hover:text-cream/70'} />
+                    <Icon size={15} strokeWidth={1.7} className={active ? 'text-brand-400' : 'text-cream/60 group-hover:text-cream'} />
                     <span className="flex-1 truncate">{item.label}</span>
-                    <span className="font-mono text-[9.5px] text-cream/25">{idx(n)}</span>
                   </Link>
                 </li>
               );
@@ -94,13 +91,13 @@ function Sidebar({ user, path, onNavigate, onLogout }) {
       <div className="flex items-center gap-3 px-5 h-[68px] border-b border-white/[0.06]">
         <BrandMark size={28} />
         <div className="leading-tight">
-          <p className="font-display text-[15px] font-medium tracking-[-0.01em]">TalentOps</p>
-          <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-cream/40">{ROLE_TAGLINE[user.role]}</p>
+          <p className="font-display text-title font-medium tracking-[-0.01em]">TalentOps</p>
+          <p className="eyebrow text-cream/60">{ROLE_TAGLINE[user.role]}</p>
         </div>
       </div>
       <NavList role={user.role} path={path} onNavigate={onNavigate} />
       <div className="px-3 pb-2">
-        <a href="/careers" target="_blank" rel="noreferrer" className="flex items-center justify-between rounded-[9px] px-3 h-9 text-[12.5px] text-cream/50 hover:text-cream hover:bg-white/[0.035] transition-colors">
+        <a href="/careers" target="_blank" rel="noreferrer" className="flex items-center justify-between rounded-[9px] px-3 h-9 text-ui text-cream/60 hover:text-cream hover:bg-white/[0.035] transition-colors">
           Public careers site <ExternalLink size={13} />
         </a>
       </div>
@@ -108,10 +105,10 @@ function Sidebar({ user, path, onNavigate, onLogout }) {
         <div className="flex items-center gap-3 rounded-[10px] px-2 py-2">
           <Avatar name={user.name} />
           <div className="min-w-0 flex-1">
-            <p className="text-[13px] font-medium truncate">{user.name}</p>
-            <p className="font-mono text-[10px] text-cream/40 truncate">{user.email}</p>
+            <p className="text-ui font-medium truncate">{user.name}</p>
+            <p className="text-caption text-cream/60 truncate">{user.email}</p>
           </div>
-          <button type="button" onClick={onLogout} className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-cream/45 hover:text-cream hover:bg-white/[0.07] transition-colors" title="Sign out" aria-label="Sign out"><LogOut size={15} /></button>
+          <button type="button" onClick={onLogout} className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-cream/60 hover:text-cream hover:bg-white/[0.07] transition-colors" title="Sign out" aria-label="Sign out"><LogOut size={15} /></button>
         </div>
       </div>
     </div>
@@ -124,23 +121,21 @@ export default function AppShell({ path, children }) {
   const status = useSystemStatus();
   const handleLogout = () => { logout(); navigate('/login', { replace: true }); };
 
-  // Work out "02 / Jobs & applications" for the page header + breadcrumb.
+  // The section and page for the breadcrumb and the browser tab's title.
   const shell = useMemo(() => {
-    let n = 0;
     for (const group of NAV[user.role]) {
       for (const item of group.items) {
-        n += 1;
-        if (isActive(item, path)) return { index: idx(n), section: group.section, page: item.label };
+        if (isActive(item, path)) return { section: group.section, page: item.label };
       }
     }
-    return { index: null, section: null, page: null };
+    return { section: null, page: null };
   }, [user.role, path]);
 
   useEffect(() => { document.title = shell.page ? `${shell.page} · TalentOps` : 'TalentOps'; }, [shell.page]);
   useEffect(() => { setOpen(false); }, [path]);
 
   return (
-    <ShellContext.Provider value={shell}>
+    <>
       <div className="min-h-screen lg:pl-[264px]">
         <aside className="hidden lg:block fixed inset-y-0 left-0 w-[264px] z-30">
           <Sidebar user={user} path={path} onLogout={handleLogout} />
@@ -149,18 +144,18 @@ export default function AppShell({ path, children }) {
         {/* top bar */}
         <div className="sticky top-0 z-20 h-14 flex items-center gap-3 px-4 sm:px-6 lg:px-10 bg-paper/80 backdrop-blur-md border-b hairline">
           <button type="button" className="lg:hidden btn btn-ghost btn-sm w-9 px-0" onClick={() => setOpen(true)} aria-label="Open menu"><Menu size={18} /></button>
-          <nav aria-label="Breadcrumb" className="flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.12em] text-slate-400 min-w-0">
+          <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-ui text-slate-600 min-w-0">
             <span className="hidden sm:inline">TalentOps</span>
-            <span className="hidden sm:inline text-slate-300">/</span>
+            <span className="hidden sm:inline text-slate-300" aria-hidden="true">/</span>
             <span className="hidden sm:inline truncate">{shell.section || ROLE_TAGLINE[user.role]}</span>
-            {shell.page && <><span className="hidden sm:inline text-slate-300">/</span><span className="text-slate-900 truncate">{shell.page}</span></>}
+            {shell.page && <><span className="hidden sm:inline text-slate-300" aria-hidden="true">/</span><span className="font-medium text-slate-900 truncate">{shell.page}</span></>}
           </nav>
           <div className="ml-auto flex items-center gap-5">
-            <span className="hidden md:inline-flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.12em] text-slate-500" title="Backend health">
+            <span className="hidden md:inline-flex items-center gap-2 text-caption text-slate-600" title="Backend health">
               <span className={`w-1.5 h-1.5 rounded-full ${status === false ? 'bg-rose-500' : status ? 'bg-emerald-500' : 'bg-slate-300'}`} />
               {status === false ? 'Service offline' : status ? 'All systems normal' : 'Checking'}
             </span>
-            <LiveClock className="hidden sm:inline text-[10.5px] text-slate-500 tracking-[0.06em]" />
+            <LiveClock className="hidden sm:inline text-caption text-slate-600" />
           </div>
         </div>
 
@@ -176,6 +171,6 @@ export default function AppShell({ path, children }) {
 
         <main key={path} className="px-4 sm:px-6 lg:px-10 pt-8 pb-16 max-w-[1320px] mx-auto">{children}</main>
       </div>
-    </ShellContext.Provider>
+    </>
   );
 }

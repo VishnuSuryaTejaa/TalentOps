@@ -42,14 +42,14 @@ function UserModal({ mode, user, roles, onClose, onSaved }) {
               <select id="u-role" className="input" value={form.role} onChange={set('role')}>
                 {roles.map(r => <option key={r.id} value={r.id}>{r.label}</option>)}
               </select>
-              <p className="text-xs text-slate-500 mt-1.5">{ROLE_HELP[form.role]}</p>
+              <p className="text-caption text-slate-600 mt-1.5">{ROLE_HELP[form.role]}</p>
             </div>
           </>
         )}
         <div>
           <label htmlFor="u-pass" className="label">{mode === 'create' ? 'Temporary password' : 'New password'}</label>
           <input id="u-pass" type="password" autoComplete="new-password" minLength={10} className="input" value={form.password} onChange={set('password')} required />
-          <p className="text-xs text-slate-500 mt-1.5">At least 10 characters.</p>
+          <p className="text-caption text-slate-600 mt-1.5">At least 10 characters.</p>
         </div>
       </form>
     </Modal>
@@ -82,9 +82,9 @@ export default function UsersPage() {
         <div className="grid sm:grid-cols-3 gap-4">
           {Object.entries(ROLE_HELP).map(([id, text]) => (
             <div key={id} className="card p-4">
-              <p className="text-sm font-semibold text-slate-900">{data?.roles.find(r => r.id === id)?.label || id}</p>
-              <p className="text-xs text-slate-500 mt-1">{text}</p>
-              <p className="text-xs text-slate-400 mt-2">{data ? data.users.filter(u => u.role === id && u.active).length : '—'} active</p>
+              <p className="text-body font-semibold text-slate-900">{data?.roles.find(r => r.id === id)?.label || id}</p>
+              <p className="text-caption text-slate-600 mt-1">{text}</p>
+              <p className="text-caption text-slate-500 mt-2">{data ? data.users.filter(u => u.role === id && u.active).length : '—'} active</p>
             </div>
           ))}
         </div>
@@ -94,12 +94,12 @@ export default function UsersPage() {
               {data.users.map(u => {
                 const self = u.email === me.email;
                 return (
-                  <li key={u.email} className={`flex flex-col sm:flex-row sm:items-center gap-3 px-5 py-3.5 ${u.active ? '' : 'opacity-60'}`}>
+                  <li key={u.email} className="flex flex-col sm:flex-row sm:items-center gap-3 px-5 py-3.5">
                     <div className="flex items-center gap-3 min-w-0 flex-1">
                       <Avatar name={u.name} />
                       <div className="min-w-0">
-                        <p className="text-sm font-medium text-slate-900 truncate">{u.name}{self && <span className="ml-2 text-xs text-slate-400">(you)</span>}</p>
-                        <p className="text-xs text-slate-500 truncate">{u.email}</p>
+                        <p className={`text-body font-medium truncate ${u.active ? 'text-slate-900' : 'text-slate-600'}`}>{u.name}{self && <span className="ml-2 text-caption font-normal text-slate-500">(you)</span>}{!u.active && <span className="ml-2 badge bg-slate-100 text-slate-600">Deactivated</span>}</p>
+                        <p className="text-caption text-slate-600 truncate">{u.email}</p>
                       </div>
                     </div>
                     <div className="flex items-center gap-2">

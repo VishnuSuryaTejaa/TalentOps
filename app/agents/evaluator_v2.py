@@ -183,10 +183,10 @@ def next_round(results: dict[str, Any], competencies: list[dict[str, Any]], kit:
         r = results[c["id"]]
         measured = str(r.get("basis") or "").startswith("tests")
         if r["rating"] is None:
-            why = f"Not measured: {r.get('caveat')}." if measured else "No verifiable evidence in this interview."
+            why = f"Not measured: {r.get('caveat') or 'not graded'}." if measured else "No verifiable evidence in this interview."
         elif r["confidence"] == "low":
-            unsure = scoring.judges_unsure(r)
-            why = (f"Measured at {r['rating']:g}/4, but {r.get('caveat')}." if measured else
+            unsure = scoring.why_unsure(r)
+            why = (f"Measured at {r['rating']:g}/4, but {unsure}." if measured else
                    f"{unsure[0].upper()}{unsure[1:]}.")
         elif c.get("must_have") and r["rating"] < scoring.MUST_HAVE_BAR:
             why = f"Below the bar at {r['rating']:g}/4; worth confirming in person."

@@ -29,7 +29,7 @@ export default function CodeEditor({ path, defaultValue, onChange, readOnly = fa
         });
         handlers.current.onReady?.(editor);
       }}
-      loading={<span className="font-mono text-[11px] uppercase tracking-[0.14em] text-cream/40">Opening the editor…</span>}
+      loading={<span className="eyebrow text-cream/60">Opening the editor…</span>}
       options={{
         readOnly, minimap: { enabled: false }, fontSize: 13, lineHeight: 20, tabSize: 4, insertSpaces: true,
         scrollBeyondLastLine: false, automaticLayout: true, renderWhitespace: 'selection', padding: { top: 12 },

@@ -13,7 +13,7 @@ export default function JobKitPage({ jobId }) {
 
   return (
     <>
-      <Link to="/manager/requests" className="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-800 mb-3"><ArrowLeft size={14} /> Hiring requests</Link>
+      <Link to="/manager/requests" className="inline-flex items-center gap-1.5 text-body text-slate-600 hover:text-slate-800 mb-3"><ArrowLeft size={14} /> Hiring requests</Link>
       <PageHeader eyebrow="Interview kit" title={job ? job.title : 'Interview kit'}
         description="What every candidate for this role is asked, and how their answers are rated. Recruiting can schedule interviews once you approve it." />
       {error ? <Notice tone="error">{error}</Notice> : job ? <InterviewKitEditor jobId={jobId} /> : <Loading />}

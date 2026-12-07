@@ -37,7 +37,7 @@ export default function AdminOverview() {
           : <Notice tone="warning">{problems.length} item{problems.length > 1 ? 's need' : ' needs'} attention: {problems.map(p => p.label).join(', ')}.</Notice>}
       </div>
 
-      <InkStrip caption="Fig. 01 / Workspace" items={[
+      <InkStrip caption="Workspace" items={[
         { label: 'Staff accounts', value: users.filter(u => u.active).length, hint: 'Active users', onClick: () => navigate('/admin/users') },
         { label: 'Candidates', value: c.candidates, hint: 'In the database' },
         { label: 'Upcoming', value: c.upcoming, hint: 'Interviews scheduled' },
@@ -51,8 +51,8 @@ export default function AdminOverview() {
               <li key={check.id} className="flex items-start gap-3 px-5 py-3.5">
                 {check.ok ? <CheckCircle2 size={18} className="text-emerald-500 mt-0.5 shrink-0" /> : <AlertTriangle size={18} className="text-amber-500 mt-0.5 shrink-0" />}
                 <div className="min-w-0">
-                  <p className="text-sm font-medium text-slate-900">{check.label}</p>
-                  <p className="text-xs text-slate-500 break-words">{check.detail}</p>
+                  <p className="text-body font-medium text-slate-900">{check.label}</p>
+                  <p className="text-caption text-slate-600 break-words">{check.detail}</p>
                 </div>
               </li>
             ))}
@@ -60,12 +60,12 @@ export default function AdminOverview() {
         </Card>
 
         <Card title="Recent activity" bodyClassName="p-0" actions={<button type="button" className="btn btn-ghost btn-sm" onClick={() => navigate('/admin/audit')}>View all</button>}>
-          {activity.length === 0 ? <p className="px-5 py-6 text-sm text-slate-500">No activity recorded.</p> : (
+          {activity.length === 0 ? <p className="px-5 py-6 text-body text-slate-600">No activity recorded.</p> : (
             <ul className="divide-y divide-slate-100">
               {activity.map((e, i) => (
                 <li key={i} className="px-5 py-2.5">
-                  <p className="text-sm text-slate-800">{(e.event_type || '').replace(/_/g, ' ')}</p>
-                  <p className="text-xs text-slate-500">{e.source} · {relativeTime(e.created_at)}</p>
+                  <p className="text-body text-slate-800">{(e.event_type || '').replace(/_/g, ' ')}</p>
+                  <p className="text-caption text-slate-600">{e.source} · {relativeTime(e.created_at)}</p>
                 </li>
               ))}
             </ul>

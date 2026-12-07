@@ -35,7 +35,7 @@ export default function FairnessPage() {
         <Notice tone="info">Groups smaller than the anonymity threshold are hidden so no individual can be identified. Only aggregate numbers are shown.</Notice>
         <Card>
           <label htmlFor="f-role" className="label">Role</label>
-          {loadingRoles ? <Loading /> : roles.length === 0 ? <p className="text-sm text-slate-500">No roles with interviews yet.</p> : (
+          {loadingRoles ? <Loading /> : roles.length === 0 ? <p className="text-body text-slate-600">No roles with interviews yet.</p> : (
             <select id="f-role" className="input max-w-md" value={roleId} onChange={e => setRoleId(e.target.value)}>
               {roles.map(r => <option key={r.id} value={r.id}>{r.title}</option>)}
             </select>
@@ -56,11 +56,11 @@ export default function FairnessPage() {
                   {cells.map(c => {
                     const drift = data.drift_alerts?.some(a => a.dimension === c.dimension && a.value === c.value);
                     return (
-                      <li key={c.value} className="flex items-center gap-4 px-5 py-3 text-sm">
+                      <li key={c.value} className="flex items-center gap-4 px-5 py-3 text-body">
                         <span className="flex-1 text-slate-700">{c.value}</span>
-                        {c.suppressed ? <span className="text-xs text-slate-400 flex items-center gap-1"><ShieldCheck size={13} /> Hidden (small group)</span> : (
+                        {c.suppressed ? <span className="text-caption text-slate-500 flex items-center gap-1"><ShieldCheck size={13} /> Hidden (small group)</span> : (
                           <>
-                            <span className="text-xs text-slate-500">n = {c.n}</span>
+                            <span className="text-caption text-slate-600">n = {c.n}</span>
                             <span className={`tabular-nums font-medium w-14 text-right ${drift ? 'text-amber-600' : 'text-slate-900'}`}>{c.mean_difficulty}</span>
                             {drift && <AlertTriangle size={15} className="text-amber-500" aria-label="Drift detected" />}
                           </>

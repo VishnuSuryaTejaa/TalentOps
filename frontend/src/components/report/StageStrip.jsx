@@ -30,12 +30,12 @@ export default function StageStrip({ stages = [], outcomes = {}, sections = [] }
         {stages.map((s, i) => {
           const body = (
             <>
-              <span className="flex items-center gap-1.5 text-[13px] font-medium text-slate-900">
+              <span className={`flex items-center gap-1.5 text-ui font-medium ${s.started_at ? 'text-slate-900' : 'text-slate-600'}`}>
                 <span className={`w-2 h-2 rounded-full shrink-0 ${s.started_at ? TONE[s.type] || 'bg-slate-400' : 'bg-slate-200'}`} />
                 {i + 1}. {s.label}
-                <span className="ml-auto font-normal text-[11.5px] tabular-nums text-slate-500">{fmt(minutes[i])}</span>
+                <span className="ml-auto font-normal text-caption tabular-nums text-slate-600">{fmt(minutes[i])}</span>
               </span>
-              <span className="block mt-0.5 text-[12px] leading-snug text-slate-500">
+              <span className="block mt-0.5 text-caption leading-snug text-slate-600">
                 {!s.started_at ? 'Not reached' : outcomes[s.type] || (s.end_reason ? `Ended: ${ENDED[s.end_reason] || s.end_reason.replace(/_/g, ' ')}` : '')}
               </span>
             </>
@@ -44,7 +44,7 @@ export default function StageStrip({ stages = [], outcomes = {}, sections = [] }
             <li key={s.id}>
               {s.started_at && sections.includes(s.type)
                 ? <button type="button" onClick={() => jump(s.type)} className="w-full h-full text-left rounded-lg border border-slate-200 hover:border-slate-400 px-3 py-2 transition-colors">{body}</button>
-                : <div className={`h-full rounded-lg border border-dashed border-slate-200 px-3 py-2 ${s.started_at ? '' : 'opacity-60'}`}>{body}</div>}
+                : <div className="h-full rounded-lg border border-dashed border-slate-200 px-3 py-2">{body}</div>}
             </li>
           );
         })}

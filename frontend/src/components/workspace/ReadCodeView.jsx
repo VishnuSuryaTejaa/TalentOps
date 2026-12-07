@@ -29,26 +29,26 @@ export default function ReadCodeView({ read, children }) {
     // would grow with the transcript and push the page instead).
     <div className="flex-1 grid grid-cols-1 lg:grid-cols-[230px_1fr_400px] lg:grid-rows-[minmax(0,1fr)] min-h-0 lg:max-h-[calc(100vh-4rem)] bg-ink text-cream">
       <aside className="hidden lg:block min-h-0 overflow-y-auto border-r border-white/[0.07]" aria-label="Files">
-        <div className="flex items-center gap-2 px-4 h-10 border-b border-white/[0.07] font-mono text-[9.5px] uppercase tracking-[0.14em] text-cream/45">
+        <div className="flex items-center gap-2 px-4 h-10 border-b border-white/[0.07] text-caption text-cream/60">
           <BookOpen size={12} className="text-signal-300 shrink-0" /> <span className="truncate">{read?.task?.title || 'The code'}</span>
         </div>
         <div className="px-2 py-2">
           {groups.map(([dir, list]) => (
             <div key={dir || '.'} className="mb-1">
-              {dir && <p className="px-2 py-1 font-mono text-[10.5px] text-cream/40">{dir}/</p>}
+              {dir && <p className="px-2 py-1 font-mono text-micro text-cream/60">{dir}/</p>}
               {list.map(p => {
                 const Icon = isCodeFile(p) ? FileCode2 : FileText;
                 return (
                   <button key={p} type="button" onClick={() => setPicked(p)} title={p} aria-current={active === p ? 'true' : undefined}
-                    className={`w-full flex items-center gap-1.5 rounded-[6px] ${dir ? 'pl-5' : 'pl-2'} pr-1 h-7 text-left text-[12.5px] ${active === p ? 'bg-white/[0.08] text-cream' : 'text-cream/65 hover:bg-white/[0.04] hover:text-cream'}`}>
-                    <Icon size={13} className="shrink-0 text-cream/35" /><span className="truncate">{p.slice(dir ? dir.length + 1 : 0)}</span>
+                    className={`w-full flex items-center gap-1.5 rounded-[6px] ${dir ? 'pl-5' : 'pl-2'} pr-1 h-7 text-left text-ui ${active === p ? 'bg-white/[0.08] text-cream' : 'text-cream/80 hover:bg-white/[0.04] hover:text-cream'}`}>
+                    <Icon size={13} className="shrink-0 text-cream/60" /><span className="truncate">{p.slice(dir ? dir.length + 1 : 0)}</span>
                   </button>
                 );
               })}
             </div>
           ))}
         </div>
-        {read?.task?.summary && <p className="px-4 py-3 border-t border-white/[0.07] text-[11.5px] leading-relaxed text-cream/40">{read.task.summary}</p>}
+        {read?.task?.summary && <p className="px-4 py-3 border-t border-white/[0.07] text-caption leading-relaxed text-cream/60">{read.task.summary}</p>}
       </aside>
 
       <section className="min-w-0 min-h-0 flex flex-col">
@@ -56,19 +56,19 @@ export default function ReadCodeView({ read, children }) {
           <label className="lg:hidden flex-1 min-w-0">
             <span className="sr-only">File</span>
             <select value={active || ''} onChange={e => setPicked(e.target.value)}
-              className="w-full bg-ink-2 border border-white/10 rounded-[6px] h-7 px-2 font-mono text-[11.5px] text-cream">
+              className="w-full bg-ink-2 border border-white/10 rounded-[6px] h-7 px-2 font-mono text-caption text-cream">
               {paths.map(p => <option key={p} value={p}>{p}</option>)}
             </select>
           </label>
-          <span className="hidden lg:inline font-mono text-[11.5px] text-cream/70 truncate">{active}</span>
-          <span className="ml-auto inline-flex items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.14em] text-cream/35 shrink-0"><Eye size={12} /> Read only · no AI</span>
+          <span className="hidden lg:inline font-mono text-caption text-cream/80 truncate">{active}</span>
+          <span className="eyebrow ml-auto inline-flex items-center gap-1.5 text-cream/60 shrink-0"><Eye size={12} /> Read only · no AI</span>
         </div>
         <div className="flex-1 min-h-[320px]">
           {active ? (
-            <Suspense fallback={<div className="h-full flex items-center justify-center"><Loader2 size={16} className="animate-spin text-cream/40" /></div>}>
+            <Suspense fallback={<div className="h-full flex items-center justify-center"><Loader2 size={16} className="animate-spin text-cream/60" /></div>}>
               <CodeEditor path={`read/${active}`} defaultValue={files[active] ?? ''} readOnly />
             </Suspense>
-          ) : <div className="h-full flex items-center justify-center text-[13px] text-cream/35">There’s no code to show.</div>}
+          ) : <div className="h-full flex items-center justify-center text-ui text-cream/60">There’s no code to show.</div>}
         </div>
       </section>
 

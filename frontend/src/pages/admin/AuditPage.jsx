@@ -34,8 +34,8 @@ export default function AuditPage() {
         </div>
         {tab === 'emails' && (emails === null ? <Loading /> : emails.length === 0 ? <EmptyState icon={Mail} title="No emails yet" /> : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead><tr className="text-left text-xs font-medium text-slate-500 border-b border-slate-100">
+            <table className="w-full text-body">
+              <thead><tr className="text-left text-caption font-medium text-slate-600 border-b border-slate-100">
                 <th className="px-5 py-2.5">To</th><th className="px-3 py-2.5">Subject</th><th className="px-3 py-2.5">Status</th><th className="px-5 py-2.5">When</th>
               </tr></thead>
               <tbody className="divide-y divide-slate-100">
@@ -44,7 +44,7 @@ export default function AuditPage() {
                     <td className="px-5 py-2.5 text-slate-900">{e.to}</td>
                     <td className="px-3 py-2.5 text-slate-600 max-w-md truncate">{e.subject}</td>
                     <td className="px-3 py-2.5"><span className={`badge ring-1 ring-inset ${EMAIL_STATUS[e.status] || 'bg-slate-100 text-slate-700 ring-slate-500/20'}`}>{EMAIL_LABEL[e.status] || e.status}</span></td>
-                    <td className="px-5 py-2.5 text-slate-500 whitespace-nowrap">{formatDateTime(e.created_at)}</td>
+                    <td className="px-5 py-2.5 text-slate-600 whitespace-nowrap">{formatDateTime(e.created_at)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -54,10 +54,10 @@ export default function AuditPage() {
         {tab === 'activity' && (events === null ? <Loading /> : events.length === 0 ? <EmptyState icon={Activity} title="No activity yet" /> : (
           <ul className="divide-y divide-slate-100">
             {events.map((e, i) => (
-              <li key={i} className="flex items-center gap-4 px-5 py-2.5 text-sm">
+              <li key={i} className="flex items-center gap-4 px-5 py-2.5 text-body">
                 <span className="flex-1 text-slate-800">{(e.event_type || '').replace(/_/g, ' ')}</span>
-                <span className="text-xs text-slate-500 hidden sm:inline">{e.source}</span>
-                <span className="text-xs text-slate-500 whitespace-nowrap">{formatDateTime(e.created_at)}</span>
+                <span className="text-caption text-slate-600 hidden sm:inline">{e.source}</span>
+                <span className="text-caption text-slate-600 whitespace-nowrap">{formatDateTime(e.created_at)}</span>
               </li>
             ))}
           </ul>

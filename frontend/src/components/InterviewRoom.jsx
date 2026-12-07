@@ -852,14 +852,14 @@ export default function InterviewRoom({ roomId }) {
   const joinHint = !consent ? 'Tick the consent box above to join.'
     : !typedMode && !voiceReady ? (micState === 'denied' || !voiceSupported ? 'Allow your microphone, or type your answers instead.' : 'Allow your microphone above to join.') : '';
   const chooseTyped = () => setModeChoice('typed');
-  const step = (n) => String(n).padStart(2, '0');
+  const step = (n) => `Step ${n}`;
 
   const STATUS_COPY = {
     speaking: { label: 'Interviewer is speaking…', color: 'text-sky-600' },
-    thinking: { label: 'Interviewer is thinking…', color: 'text-slate-500' },
-    listening: { label: muted ? 'Microphone muted' : 'Listening — answer out loud, then pause', color: 'text-brand-600' },
-    processing: { label: 'Got it — transcribing your answer…', color: 'text-slate-500' },
-    idle: { label: answerMode === 'typed' || typing ? 'Type your answer, then send it' : muted ? 'Microphone muted' : '', color: 'text-slate-500' },
+    thinking: { label: 'Interviewer is thinking…', color: 'text-cream/60' },
+    listening: { label: muted ? 'Microphone muted' : 'Listening — answer out loud, then pause', color: 'text-brand-400' },
+    processing: { label: 'Got it — transcribing your answer…', color: 'text-cream/60' },
+    idle: { label: answerMode === 'typed' || typing ? 'Type your answer, then send it' : muted ? 'Microphone muted' : '', color: 'text-cream/60' },
   };
   const status = STATUS_COPY[agentState] || STATUS_COPY.idle;
 
@@ -878,17 +878,17 @@ export default function InterviewRoom({ roomId }) {
           onCopy={() => { ownClipRef.current = window.getSelection()?.toString() || ''; }}
           onCut={() => { ownClipRef.current = window.getSelection()?.toString() || ''; }}
           onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleTypedSubmit(e); }}
-          placeholder="Type your answer here" className="block w-full resize-y min-h-[84px] max-h-[40vh] bg-transparent px-4 py-3 text-[14.5px] leading-relaxed text-cream placeholder:text-cream/30 focus:outline-none" />
+          placeholder="Type your answer here" className="block w-full resize-y min-h-[84px] max-h-[40vh] bg-transparent px-4 py-3 text-body leading-relaxed text-cream placeholder:text-cream/60 focus:outline-none" />
         <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.08] p-2">
           <button type="button" onClick={repeatQuestion} disabled={agentState === 'thinking' || agentState === 'processing'}
-            className="h-9 px-3 inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-[0.12em] text-cream/70 hover:text-cream disabled:opacity-30"><RotateCcw size={13} /> Repeat</button>
+            className="h-9 px-3 inline-flex items-center gap-1.5 text-ui font-medium text-cream/80 hover:text-cream disabled:opacity-30"><RotateCcw size={13} /> Repeat</button>
           {(typing || voiceReady) && (
             <button type="button" onClick={switchToVoice} disabled={!voiceReady}
-              className="h-9 px-3 inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-[0.12em] text-cream/70 hover:text-cream disabled:opacity-30"><Mic size={13} /> Voice</button>
+              className="h-9 px-3 inline-flex items-center gap-1.5 text-ui font-medium text-cream/80 hover:text-cream disabled:opacity-30"><Mic size={13} /> Voice</button>
           )}
-          <span className="ml-auto hidden sm:inline font-mono text-[9.5px] uppercase tracking-[0.12em] text-cream/35">⌘ or Ctrl + Enter</span>
+          <span className="ml-auto hidden sm:inline text-caption text-cream/60">⌘ or Ctrl + Enter</span>
           <button type="submit" disabled={!typedAnswer.trim() || agentState === 'thinking' || agentState === 'processing'}
-            className="h-9 px-4 bg-brand-500 hover:bg-brand-600 text-white font-mono text-[10.5px] uppercase tracking-[0.12em] disabled:opacity-35 inline-flex items-center gap-1.5"><Send size={13} /> Send answer</button>
+            className="h-9 px-4 bg-brand-500 hover:bg-brand-400 text-ink text-ui font-medium disabled:opacity-35 inline-flex items-center gap-1.5"><Send size={13} /> Send answer</button>
         </div>
       </form>
     ) : (
@@ -901,14 +901,14 @@ export default function InterviewRoom({ roomId }) {
     );
   const transcriptPanel = (
     <>
-      <div className="flex items-center justify-between px-6 h-12 border-b border-white/[0.07] font-mono text-[10px] uppercase tracking-[0.14em] text-cream/45">
-        <span>Transcript</span><span>{String(answered).padStart(2, '0')} answered</span>
+      <div className="eyebrow flex items-center justify-between px-6 h-12 border-b border-white/[0.07] text-cream/60">
+        <span>Transcript</span><span className="normal-case font-normal tracking-normal font-sans text-caption">{answered} answered</span>
       </div>
       <ol className="flex-1 overflow-y-auto px-6 py-5 space-y-5" aria-live="polite">
         {transcript.map((turn, i) => (
           <li key={i} className="animate-fade-in">
-            <p className={`font-mono text-[9.5px] uppercase tracking-[0.14em] ${turn.speaker === 'candidate' ? 'text-brand-400' : 'text-signal-300'}`}>{String(i + 1).padStart(2, '0')} · {turn.speaker === 'candidate' ? `You${turn.mode === 'typed' ? ' · typed' : ''}` : 'Interviewer'}</p>
-            <p className={`mt-1.5 text-[13.5px] leading-relaxed ${turn.speaker === 'candidate' ? 'text-cream/70' : 'text-cream/90'}`}>{turn.text}</p>
+            <p className={`text-caption font-medium ${turn.speaker === 'candidate' ? 'text-brand-400' : 'text-signal-300'}`}>{turn.speaker === 'candidate' ? `You${turn.mode === 'typed' ? ' · typed' : ''}` : 'Interviewer'}</p>
+            <p className={`mt-1.5 text-ui leading-relaxed ${turn.speaker === 'candidate' ? 'text-cream/80' : 'text-cream'}`}>{turn.text}</p>
           </li>
         ))}
         <div ref={transcriptEndRef} />
@@ -924,17 +924,17 @@ export default function InterviewRoom({ roomId }) {
       <header className="relative z-10 flex items-center justify-between gap-3 px-4 sm:px-8 h-16 border-b border-white/[0.07]">
         <div className="flex items-center gap-3 min-w-0">
           <BrandMark size={26} />
-          <span className="font-display text-[15px] font-medium">TalentOps</span>
-          {room?.role_title && <span className="hidden sm:inline font-mono text-[10px] uppercase tracking-[0.14em] text-cream/40 truncate">/ Interview / {room.role_title}</span>}
+          <span className="font-display text-title font-medium">TalentOps</span>
+          {room?.role_title && <span className="hidden sm:inline text-caption text-cream/60 truncate">/ Interview / {room.role_title}</span>}
         </div>
         {stage === STAGE.LIVE ? (
           <div className="flex items-center gap-3 sm:gap-5">
             {stages.list.length > 1 && (
-              <ol className="hidden lg:flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.14em]" aria-label="Interview stages">
+              <ol className="hidden lg:flex items-center gap-2 text-caption font-medium" aria-label="Interview stages">
                 {stages.list.map((s, i) => (
                   <li key={s.id} aria-current={s.status === 'active' ? 'step' : undefined}
-                    className={`flex items-center gap-2 ${s.status === 'active' ? 'text-cream' : s.status === 'done' ? 'text-cream/40' : 'text-cream/25'}`}>
-                    {i > 0 && <span aria-hidden="true" className="text-cream/20">/</span>}
+                    className={`flex items-center gap-2 ${s.status === 'active' ? 'text-cream' : s.status === 'done' ? 'text-cream/60' : 'text-cream/60'}`}>
+                    {i > 0 && <span aria-hidden="true" className="text-cream/60">/</span>}
                     {s.status === 'active' && <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-brand-500" />}
                     {s.candidate_label}
                   </li>
@@ -942,32 +942,32 @@ export default function InterviewRoom({ roomId }) {
               </ol>
             )}
             {stages.current?.type === 'fix' || stages.current?.type === 'build' ? (
-              <span className="hidden md:inline font-mono text-[10px] uppercase tracking-[0.14em] text-signal-300">Coding exercise</span>
+              <span className="eyebrow hidden md:inline text-signal-300">Coding exercise</span>
             ) : stages.current?.type === 'close' ? (
-              <span className="hidden md:inline font-mono text-[10px] uppercase tracking-[0.14em] text-signal-300">Ask us anything</span>
+              <span className="eyebrow hidden md:inline text-signal-300">Ask us anything</span>
             ) : progress.max > 0 && (
               <div className="hidden md:flex items-center gap-3">
-                <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-cream/45">{stages.current?.type === 'defend' ? 'About your work · ' : stages.current?.type === 'read' ? 'The code · ' : 'Q '}{String(Math.max(progress.q, 1)).padStart(2, '0')} / {String(progress.max).padStart(2, '0')}</span>
+                <span className="text-caption text-cream/60">{stages.current?.type === 'defend' ? 'About your work · ' : stages.current?.type === 'read' ? 'The code · ' : 'Question '}{Math.max(progress.q, 1)} of {progress.max}</span>
                 <span className="flex gap-1">{Array.from({ length: progress.max }, (_, i) => <span key={i} className={`h-1 w-5 ${i < Math.max(progress.q, 1) ? 'bg-brand-500' : 'bg-white/12'}`} />)}</span>
               </div>
             )}
-            {remaining != null && <span className="font-mono text-[12px] tabular-nums text-cream/80 flex items-center gap-1.5"><Clock size={12} className="text-cream/40" />{formatClock(remaining)}</span>}
-            <button type="button" onClick={handleLeave} className="h-8 px-3 inline-flex items-center gap-1.5 border border-rose-400/40 text-rose-300 hover:bg-rose-500 hover:text-white hover:border-rose-500 font-mono text-[10.5px] uppercase tracking-[0.12em] transition-colors">
+            {remaining != null && <span className="font-mono text-caption tabular-nums text-cream/80 flex items-center gap-1.5"><Clock size={12} className="text-cream/60" />{formatClock(remaining)}</span>}
+            <button type="button" onClick={handleLeave} className="h-8 px-3 inline-flex items-center gap-1.5 border border-rose-400/40 text-rose-300 hover:bg-rose-500 hover:text-white hover:border-rose-500 text-caption font-medium transition-colors">
               <PhoneOff size={13} /> End
             </button>
           </div>
-        ) : <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-cream/35">Secure room · {roomId.slice(0, 8)}</span>}
+        ) : <span className="text-caption text-cream/60">Secure room · {roomId.slice(0, 8)}</span>}
       </header>
 
       <main className="relative z-10 flex-1 flex flex-col">
-        {stage === STAGE.LOADING && <div className="m-auto flex items-center gap-3"><span className="flex gap-1">{[0, 1, 2].map(i => <span key={i} className="w-1.5 h-1.5 bg-cream animate-blink" style={{ animationDelay: `${i * 0.2}s` }} />)}</span><span className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-cream/50">Opening your room</span></div>}
+        {stage === STAGE.LOADING && <div className="m-auto flex items-center gap-3"><span className="flex gap-1">{[0, 1, 2].map(i => <span key={i} className="w-1.5 h-1.5 bg-cream animate-blink" style={{ animationDelay: `${i * 0.2}s` }} />)}</span><span className="eyebrow text-cream/60">Opening your room</span></div>}
 
         {stage === STAGE.BLOCKED && (
           <div className="m-auto max-w-md w-full px-6 text-center animate-fade-up">
             <XCircle size={36} strokeWidth={1.5} className="mx-auto text-rose-400" />
-            <p className="mt-6 font-mono text-[10.5px] uppercase tracking-[0.14em] text-cream/40">Room unavailable</p>
-            <h1 className="display text-[36px] mt-3">We can't open this interview.</h1>
-            <p className="mt-4 text-[14px] text-cream/60">{blockedMsg}</p>
+            <p className="eyebrow mt-6 text-cream/60">Room unavailable</p>
+            <h1 className="display text-page-lg mt-3">We can't open this interview.</h1>
+            <p className="mt-4 text-body text-cream/60">{blockedMsg}</p>
           </div>
         )}
 
@@ -975,19 +975,19 @@ export default function InterviewRoom({ roomId }) {
           <div className="flex-1 grid lg:grid-cols-[1.1fr_1fr] max-w-[1320px] w-full mx-auto">
             <section className="px-6 sm:px-10 py-12 lg:py-20 flex flex-col justify-between gap-12 lg:border-r border-white/[0.07]">
               <div className="animate-fade-up">
-                <p className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-signal-300">(01) Interview room / Lobby</p>
-                <h1 className="display text-[44px] sm:text-[64px] mt-6">Hi {firstName}.<br /><span className="text-cream/35">Ready when you are.</span></h1>
-                <p className="mt-6 max-w-md text-[15px] leading-relaxed text-cream/60">This is {typedMode ? 'an' : 'a spoken'} interview for the <span className="text-cream">{room.role_title}</span> role. An AI interviewer asks each question out loud and shows it on screen, and you {typedMode ? 'type your answer' : 'answer by speaking'}. Take your time; there are no trick questions.{reading && coding ? ` You’ll also read some code${inStack} and talk it through, then do a short coding exercise in the browser, so use a laptop or desktop.`
+                <p className="eyebrow text-signal-300">Interview room / Lobby</p>
+                <h1 className="display text-display-s sm:text-display-m mt-6">Hi {firstName}.<br /><span className="text-cream/60">Ready when you are.</span></h1>
+                <p className="mt-6 max-w-md text-title leading-relaxed text-cream/60">This is {typedMode ? 'an' : 'a spoken'} interview for the <span className="text-cream">{room.role_title}</span> role. An AI interviewer asks each question out loud and shows it on screen, and you {typedMode ? 'type your answer' : 'answer by speaking'}. Take your time; there are no trick questions.{reading && coding ? ` You’ll also read some code${inStack} and talk it through, then do a short coding exercise in the browser, so use a laptop or desktop.`
                   : coding ? ` Part of it is a short coding exercise${inStack} in the browser, so use a laptop or desktop.` : reading ? ` Part of it is reading some code${inStack} and talking it through, so use a laptop or desktop.` : ''}{(room.stages || []).some(s => s.type === 'defend') && ' Afterwards, the interviewer asks a few questions about your own work on it.'}{(room.stages || []).some(s => s.type === 'close') && ' At the end, there\'s time for your own questions about the role.'}</p>
               </div>
               <div className="animate-fade-up" style={{ animationDelay: '100ms' }}>
                 <dl className="grid grid-cols-2 sm:grid-cols-3 border-t border-white/[0.08]">
                   {[['When', room.slot_iso ? formatSlot(room.slot_iso) : 'Any time'],
                     ['Length', `About ${room.length_minutes || room.duration_minutes} min${room.accommodations?.extra_time ? ', with extra time' : ''}`],
-                    ['Format', typedMode ? 'Typed answers, in browser' : 'Voice, in browser']].map(([k, v], i) => (
+                    ['Format', typedMode ? 'Typed answers, in browser' : 'Voice, in browser']].map(([k, v]) => (
                     <div key={k} className="pt-4 pr-4 pb-2">
-                      <dt className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-cream/40">{step(i + 1)} {k}</dt>
-                      <dd className="mt-1.5 text-[13.5px] text-cream/85">{v}</dd>
+                      <dt className="eyebrow text-cream/60">{k}</dt>
+                      <dd className="mt-1.5 text-ui text-cream">{v}</dd>
                     </div>
                   ))}
                 </dl>
@@ -999,33 +999,33 @@ export default function InterviewRoom({ roomId }) {
               {tooEarly && (
                 <div className="border border-signal-400/30 bg-signal-500/[0.06] px-5 py-4 flex items-end justify-between gap-4">
                   <div>
-                    <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-signal-300">Room opens in</p>
-                    <p className="font-mono text-[36px] tabular-nums leading-none mt-2">{formatClock((opensAt - now) / 1000)}</p>
+                    <p className="eyebrow text-signal-300">Room opens in</p>
+                    <p className="font-mono text-page-lg tabular-nums leading-none mt-2">{formatClock((opensAt - now) / 1000)}</p>
                   </div>
-                  <p className="text-[12px] text-cream/50 max-w-[180px] text-right">Run the checks below while you wait.</p>
+                  <p className="text-caption text-cream/60 max-w-[180px] text-right">Run the checks below while you wait.</p>
                 </div>
               )}
 
               <div>
-                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-cream/45 flex items-center justify-between">
-                  <span>{step(1)} / Check your setup</span>
+                <p className="text-caption font-medium text-cream/60 flex items-center justify-between">
+                  <span>{step(1)} · Check your setup</span>
                   {(typedMode || voiceReady) && <span className="text-emerald-400 flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />{typedMode ? 'Typed answers' : 'Microphone ready'}</span>}
                 </p>
                 {typedMode ? (
                   <div className="mt-3 border border-white/10 px-4 py-3 flex flex-wrap items-center gap-3">
                     <Keyboard size={15} className="text-brand-400 shrink-0" />
-                    <span className="flex-1 min-w-[200px] text-[13px] leading-relaxed text-cream/75">
+                    <span className="flex-1 min-w-[200px] text-ui leading-relaxed text-cream/80">
                       {typedArranged
                         ? 'You’ll type your answers, as arranged with the hiring team. No microphone needed.'
                         : 'You’ll type your answers. The hiring team sees that your microphone couldn’t be used; typed answers are rated like spoken ones.'}
                     </span>
                     {voiceSupported && (
                       <button type="button" onClick={() => setModeChoice('voice')}
-                        className="font-mono text-[10px] uppercase tracking-[0.12em] text-cream/50 hover:text-cream underline-offset-2 hover:underline">Answer by voice instead</button>
+                        className="text-ui font-medium text-cream/60 hover:text-cream underline-offset-2 hover:underline">Answer by voice instead</button>
                     )}
                   </div>
                 ) : micState !== 'ready' ? (
-                  <button type="button" onClick={requestMic} disabled={micState === 'requesting'} className="mt-3 w-full h-14 border border-white/15 hover:border-cream/50 hover:bg-white/[0.03] flex items-center justify-center gap-2.5 text-[13.5px] transition-colors disabled:opacity-50">
+                  <button type="button" onClick={requestMic} disabled={micState === 'requesting'} className="mt-3 w-full h-14 border border-white/15 hover:border-cream/50 hover:bg-white/[0.03] flex items-center justify-center gap-2.5 text-ui transition-colors disabled:opacity-50">
                     {micState === 'requesting' ? <Loader2 size={15} className="animate-spin" /> : <Mic size={15} />} Allow microphone access
                   </button>
                 ) : (
@@ -1037,12 +1037,12 @@ export default function InterviewRoom({ roomId }) {
                         return <span key={i} className={`flex-1 transition-colors duration-75 ${on ? (i > 26 ? 'bg-brand-400' : 'bg-cream') : 'bg-white/10'}`} style={{ height: `${30 + Math.abs(Math.sin(i * 1.7)) * 70}%` }} />;
                       })}
                     </div>
-                    <span className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-cream/40 whitespace-nowrap">Say hello</span>
+                    <span className="eyebrow text-cream/60 whitespace-nowrap">Say hello</span>
                   </div>
                 )}
-                {!typedMode && micState === 'denied' && <p className="mt-2 text-[12.5px] text-rose-300">Microphone access was blocked. Allow it from your browser's address bar, then try again.</p>}
+                {!typedMode && micState === 'denied' && <p className="mt-2 text-ui text-rose-300">Microphone access was blocked. Allow it from your browser's address bar, then try again.</p>}
                 {!typedMode && (micState === 'denied' || !voiceSupported) && (
-                  <button type="button" onClick={chooseTyped} className="mt-2 inline-flex items-center gap-1.5 text-[12.5px] text-cream/75 hover:text-cream underline underline-offset-2">
+                  <button type="button" onClick={chooseTyped} className="mt-2 inline-flex items-center gap-1.5 text-ui text-cream/80 hover:text-cream underline underline-offset-2">
                     <Keyboard size={13} /> Can’t use a microphone? Type your answers instead
                   </button>
                 )}
@@ -1052,17 +1052,17 @@ export default function InterviewRoom({ roomId }) {
 
               {coding && (
                 <div>
-                  <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-cream/45 flex items-center justify-between">
-                    <span>{step(2)} / Workspace tour · about a minute</span>
+                  <p className="text-caption font-medium text-cream/60 flex items-center justify-between">
+                    <span>{step(2)} · Workspace tour, about a minute</span>
                     {tourDone && <span className="text-emerald-400 flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />Done</span>}
                   </p>
                   <div className="mt-3 border border-white/10 px-4 py-3 flex flex-wrap items-center gap-3">
-                    <span className="flex-1 min-w-[200px] text-[13px] leading-relaxed text-cream/70">
+                    <span className="flex-1 min-w-[200px] text-ui leading-relaxed text-cream/80">
                       {tourDone ? `You’ve seen the coding workspace: the tickets${room.ai_rules?.build || (room.stages || []).some(s => s.type === 'build') ? ', the feature' : ''}, the editor, the tests and how to submit.`
                         : `See the coding workspace before the interview: the tickets${(room.stages || []).some(s => s.type === 'build') ? ', the feature' : ''}, the editor, the tests and how to submit.`}
                     </span>
                     <button type="button" onClick={() => setTourOpen(true)}
-                      className="h-9 px-4 border border-white/15 hover:border-cream/50 font-mono text-[10.5px] uppercase tracking-[0.12em] text-cream/80 hover:text-cream">
+                      className="h-9 px-4 border border-white/15 hover:border-cream/50 text-ui font-medium text-cream/80 hover:text-cream">
                       {tourDone ? 'See it again' : 'Take the tour'}
                     </button>
                   </div>
@@ -1070,22 +1070,22 @@ export default function InterviewRoom({ roomId }) {
               )}
 
               <div>
-                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-cream/45">{step(coding ? 3 : 2)} / Consent and rules</p>
+                <p className="text-caption font-medium text-cream/60">{step(coding ? 3 : 2)} · Consent and rules</p>
                 <IntegrityNotice coding={coding} />
                 <AiRules rules={room.ai_rules} coding={coding} reading={reading} />
-                <label className="mt-3 flex items-start gap-3 border border-white/10 hover:border-white/20 p-4 text-[13px] leading-relaxed cursor-pointer select-none transition-colors">
+                <label className="mt-3 flex items-start gap-3 border border-white/10 hover:border-white/20 p-4 text-ui leading-relaxed cursor-pointer select-none transition-colors">
                   <input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} className="mt-[3px] w-4 h-4 shrink-0" />
-                  <span className="text-cream/65">I agree that this interview will be recorded and transcribed, and that my answers will be assessed by an AI system and reviewed by the hiring team. Members of the hiring team may follow the interview live{coding ? ', including your code as you write it,' : ''} and suggest topics to the interviewer. I've read what this page notes and the rules for AI, above.</span>
+                  <span className="text-cream/80">I agree that this interview will be recorded and transcribed, and that my answers will be assessed by an AI system and reviewed by the hiring team. Members of the hiring team may follow the interview live{coding ? ', including your code as you write it,' : ''} and suggest topics to the interviewer. I've read what this page notes and the rules for AI, above.</span>
                 </label>
               </div>
 
               <div>
-                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-cream/45">{step(coding ? 4 : 3)} / Join</p>
+                <p className="text-caption font-medium text-cream/60">{step(coding ? 4 : 3)} · Join</p>
                 <button type="button" id="btn-join-room" onClick={handleJoin} disabled={!canJoin} className="cta mt-3 w-full disabled:opacity-35 disabled:cursor-not-allowed">
                   <span className="flex-1">{tooEarly ? 'Waiting for the room to open' : 'Join interview'}</span><span><ArrowRight size={16} /></span>
                 </button>
-                {roomOpen && joinHint && <p className="mt-3 text-[12.5px] text-amber-200/80">{joinHint}</p>}
-                <p className="mt-4 text-[12.5px] text-cream/45">{typedMode ? 'Each question is spoken and shown on screen; type your answer and send it.' : 'Headphones help, and a quiet spot.'} The interview starts as soon as you join.</p>
+                {roomOpen && joinHint && <p className="mt-3 text-ui text-amber-200/80">{joinHint}</p>}
+                <p className="mt-4 text-ui text-cream/60">{typedMode ? 'Each question is spoken and shown on screen; type your answer and send it.' : 'Headphones help, and a quiet spot.'} The interview starts as soon as you join.</p>
               </div>
             </section>
             {tourOpen && (
@@ -1098,7 +1098,7 @@ export default function InterviewRoom({ roomId }) {
         {stage === STAGE.CONNECTING && (
           <div className="m-auto text-center">
             <VoiceRing state="thinking" level={0} />
-            <p className="mt-8 font-mono text-[10.5px] uppercase tracking-[0.14em] text-cream/50">Connecting to your interviewer</p>
+            <p className="mt-8 text-caption text-cream/60">Connecting to your interviewer</p>
           </div>
         )}
 
@@ -1108,7 +1108,7 @@ export default function InterviewRoom({ roomId }) {
               <WorkspaceView client={workspaceClient} onStage={onWorkStage} onEnded={() => { setCodingOver(true); setTimeout(continueAfterCoding, 2500); }}
                 endedLabel="That's the end of the coding exercise."
                 endedActions={stages.list.some(s => s.type === 'defend' && s.status !== 'done') && (
-                  <p className="text-[13px] text-cream/55">Your interviewer is preparing a few questions about your work…</p>
+                  <p className="text-ui text-cream/60">Your interviewer is preparing a few questions about your work…</p>
                 )} />
             </FullscreenGate>
           </div>
@@ -1117,15 +1117,15 @@ export default function InterviewRoom({ roomId }) {
         {stage === STAGE.LIVE && !workspaceClient && readCode && (
           <ReadCodeView read={readCode}>
             <div className="px-5 py-4 border-b border-white/[0.07] shrink-0">
-              <p className={`font-mono text-[10px] uppercase tracking-[0.14em] min-h-[1rem] flex items-center gap-2 ${agentState === 'speaking' ? 'text-signal-300' : agentState === 'listening' && !muted ? 'text-brand-400' : 'text-cream/45'}`} aria-live="polite">
+              <p className={`text-caption font-medium min-h-[1rem] flex items-center gap-2 ${agentState === 'speaking' ? 'text-signal-300' : agentState === 'listening' && !muted ? 'text-brand-400' : 'text-cream/60'}`} aria-live="polite">
                 {agentState === 'speaking' ? <Volume2 size={12} /> : agentState === 'listening' && !muted ? <Mic size={12} />
                   : agentState === 'thinking' || agentState === 'processing' ? <Loader2 size={12} className="animate-spin" /> : null}
                 {status.label || 'Standing by'}
               </p>
-              {lastQuestion && <p key={lastQuestion} className="mt-3 text-[17px] leading-snug text-cream animate-fade-up">{lastQuestion}</p>}
-              {liveCaption && agentState === 'listening' && <p className="mt-3 text-[13.5px] italic text-cream/50">“{liveCaption}”</p>}
-              {connectionLost && <p className="mt-3 font-mono text-[10.5px] uppercase tracking-[0.12em] text-rose-300">Connection lost · reconnecting</p>}
-              {notice && <p className="mt-3 text-[13px] text-amber-300">{notice}</p>}
+              {lastQuestion && <p key={lastQuestion} className="mt-3 text-title leading-snug text-cream animate-fade-up">{lastQuestion}</p>}
+              {liveCaption && agentState === 'listening' && <p className="mt-3 text-ui italic text-cream/60">“{liveCaption}”</p>}
+              {connectionLost && <p className="mt-3 text-caption font-medium text-rose-300">Connection lost · reconnecting</p>}
+              {notice && <p className="mt-3 text-ui text-amber-300">{notice}</p>}
             </div>
             <div className="p-3 border-b border-white/[0.07] shrink-0">{answerControls}</div>
             {transcriptPanel}
@@ -1140,11 +1140,11 @@ export default function InterviewRoom({ roomId }) {
             <section className="relative flex flex-col items-center justify-center-safe px-6 sm:px-10 py-10 gap-10 min-h-0 lg:overflow-y-auto">
               <VoiceRing state={(typedMode || typing) && agentState === 'idle' ? 'typing' : muted && agentState === 'listening' ? 'muted' : agentState} level={micLevel} />
               <div className="text-center max-w-[760px]">
-                <p className={`font-mono text-[10.5px] uppercase tracking-[0.14em] min-h-[1rem] ${agentState === 'speaking' ? 'text-signal-300' : agentState === 'listening' && !muted ? 'text-brand-400' : 'text-cream/45'}`} aria-live="polite">{status.label || 'Standing by'}</p>
-                {lastQuestion && <p key={lastQuestion} className="display text-[24px] sm:text-[32px] leading-[1.18] mt-5 text-cream animate-fade-up">{lastQuestion}</p>}
-                {liveCaption && agentState === 'listening' && <p className="mt-6 text-[15px] italic text-cream/50">“{liveCaption}”</p>}
-                {connectionLost && <p className="mt-6 font-mono text-[10.5px] uppercase tracking-[0.12em] text-rose-300">Connection lost · reconnecting</p>}
-                {notice && <p className="mt-6 text-[13.5px] text-amber-300">{notice}</p>}
+                <p className={`text-caption font-medium min-h-[1rem] ${agentState === 'speaking' ? 'text-signal-300' : agentState === 'listening' && !muted ? 'text-brand-400' : 'text-cream/60'}`} aria-live="polite">{status.label || 'Standing by'}</p>
+                {lastQuestion && <p key={lastQuestion} className="display text-heading sm:text-page-lg leading-[1.18] mt-5 text-cream animate-fade-up">{lastQuestion}</p>}
+                {liveCaption && agentState === 'listening' && <p className="mt-6 text-title italic text-cream/60">“{liveCaption}”</p>}
+                {connectionLost && <p className="mt-6 text-caption font-medium text-rose-300">Connection lost · reconnecting</p>}
+                {notice && <p className="mt-6 text-ui text-amber-300">{notice}</p>}
               </div>
 
               <div className="w-full max-w-[720px]">
@@ -1164,9 +1164,9 @@ export default function InterviewRoom({ roomId }) {
               <rect x="1" y="1" width="62" height="62" fill="none" stroke="rgba(236,232,223,.18)" />
               <path d="M20 33l8 8 16-18" fill="none" stroke="#f45f27" strokeWidth="3" pathLength="1" strokeDasharray="1" style={{ animation: 'draw .7s .15s var(--ease-out-expo) both' }} />
             </svg>
-            <p className="mt-8 font-mono text-[10.5px] uppercase tracking-[0.14em] text-cream/45">Interview complete</p>
-            <h1 className="display text-[44px] mt-3">Thank you, {firstName}.</h1>
-            <p className="mt-5 text-[15px] leading-relaxed text-cream/60">
+            <p className="eyebrow mt-8 text-cream/60">Interview complete</p>
+            <h1 className="display text-display-s mt-3">Thank you, {firstName}.</h1>
+            <p className="mt-5 text-title leading-relaxed text-cream/60">
               {endInfo?.questions_answered
                 ? `Your ${endInfo.questions_answered} answer${endInfo.questions_answered === 1 ? ' has' : 's have'} been submitted.`
                 : 'Your session has ended.'}{' '}
@@ -1182,8 +1182,8 @@ export default function InterviewRoom({ roomId }) {
 function DockButton({ icon: Icon, children, primary, disabled, onClick, tone }) {
   return (
     <button type="button" onClick={onClick} disabled={disabled}
-      className={`flex-1 min-w-[120px] h-12 px-4 inline-flex items-center justify-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.12em] transition-colors disabled:opacity-30 disabled:cursor-not-allowed
-        ${primary ? 'bg-brand-500 text-white hover:bg-brand-600' : tone === 'rose' ? 'text-rose-300 bg-rose-500/10' : 'text-cream/75 hover:text-cream hover:bg-white/[0.05]'}`}>
+      className={`flex-1 min-w-[120px] h-12 px-4 inline-flex items-center justify-center gap-2 text-ui font-medium transition-colors disabled:opacity-30 disabled:cursor-not-allowed
+        ${primary ? 'bg-brand-500 text-ink hover:bg-brand-400' : tone === 'rose' ? 'text-rose-300 bg-rose-500/10' : 'text-cream/80 hover:text-cream hover:bg-white/[0.05]'}`}>
       <Icon size={14} />{children}
     </button>
   );
@@ -1216,7 +1216,7 @@ function VoiceRing({ state, level = 0 }) {
           : listening ? <Mic size={28} strokeWidth={1.5} className="text-brand-400" />
           : state === 'muted' ? <MicOff size={28} strokeWidth={1.5} className="text-rose-300" />
           : state === 'typing' ? <Keyboard size={28} strokeWidth={1.5} className="text-brand-400" />
-          : <Loader2 size={26} strokeWidth={1.5} className={`text-cream/50 ${busy ? 'animate-spin' : ''}`} />}
+          : <Loader2 size={26} strokeWidth={1.5} className={`text-cream/60 ${busy ? 'animate-spin' : ''}`} />}
       </div>
     </div>
   );
