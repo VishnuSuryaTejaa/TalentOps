@@ -724,6 +724,27 @@ async def public_room_info(room_id: str) -> dict[str, Any]:
     }
 
 
+async def room_contact(room_id: str) -> dict[str, Any]:
+    """Who is in a room and where they are, for a message sent from it (app/services/threads.py): the
+    candidate, their application, and the stage and question the interview is on."""
+    from app.rooms import stages
+    row = await _load_room_row(room_id)
+    meta = row.get("metadata") or {}
+    session = meta.get("session") or {}
+    stage = stages.current(session.get("stages"))
+    return {
+        "room_id": row["room_id"],
+        "application_id": meta.get("application_id"),
+        "candidate_id": row.get("candidate_id"),
+        "candidate_name": meta.get("candidate_name") or "Candidate",
+        "candidate_email": meta.get("candidate_email") or "",
+        "role_title": meta.get("role_title") or "Interview",
+        "status": "CANCELLED" if meta.get("cancelled") else row.get("status"),
+        "turn": int(session.get("turn") or 0),
+        "stage": {"type": stage["type"], "label": stage.get("candidate_label") or stage.get("label")} if stage else None,
+    }
+
+
 def _planned_stages(meta: dict[str, Any]) -> list[dict[str, Any]]:
     from app.rooms import stages
     return stages.planned(meta.get("template"), int(meta.get("duration_minutes") or DEFAULT_DURATION_MINUTES),

@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, ArrowUpRight, ArrowLeft, Search, UploadCloud, FileText, Check, Mail, X } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, ArrowLeft, Search, UploadCloud, FileText, Check, Mail, MessageSquare, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { Link } from '../../lib/router';
 import { Notice, relativeTime } from '../../components/ui';
+import { CopyLink } from '../../components/messages';
 import { BrandMark, Constellation, Ruler, ScrollFillText, LiveClock, useReveal } from '../../components/visuals';
 
 /* Public careers site. No account: browse roles, apply, hear back by email. */
@@ -17,7 +18,7 @@ function usePublicJobs() {
 function uniq(list) { return [...new Set(list.filter(Boolean))]; }
 
 /* ── chrome ─────────────────────────────────────────────────────────────── */
-function PublicNav({ company, count, tone = 'dark' }) {
+export function PublicNav({ company, count, tone = 'dark' }) {
   const dark = tone === 'dark';
   const [scrolled, setScrolled] = useState(false);
   useEffect(() => {
@@ -51,7 +52,7 @@ function PublicNav({ company, count, tone = 'dark' }) {
   );
 }
 
-function Footer({ company }) {
+export function Footer({ company }) {
   return (
     <footer className="relative bg-ink text-cream overflow-hidden grain">
       <div className="absolute inset-0 bg-grid-ink opacity-60" />
@@ -69,6 +70,8 @@ function Footer({ company }) {
               <li><a href="/careers#roles" className="hover:text-cream">Open roles</a></li>
               <li><a href="/careers#process" className="hover:text-cream">How we hire</a></li>
               <li><a href="/careers#principles" className="hover:text-cream">Principles</a></li>
+              <li><Link to="/contact" className="hover:text-cream">Contact us</Link></li>
+              <li><Link to="/contact?topic=technical" className="hover:text-cream">Report a problem with this site</Link></li>
             </ul>
           </div>
           <div>
@@ -332,7 +335,7 @@ function readAsDataUrl(file) {
   });
 }
 
-function Field({ id, label, optional, children }) {
+export function Field({ id, label, optional, children }) {
   return (
     <div>
       <label htmlFor={id} className="label">{label}{optional && <span className="normal-case font-normal tracking-normal font-sans text-slate-500"> · optional</span>}</label>
@@ -369,8 +372,8 @@ function ApplyForm({ job, questions = [], onDone }) {
     try {
       const content = await readAsDataUrl(file);
       const source = new URLSearchParams(window.location.search).get('source') || 'direct';
-      await api(`/api/public/jobs/${job.slug}/apply`, { method: 'POST', body: { ...form, source, resume: { file_name: file.name, content } } });
-      onDone(form.email.trim());
+      const res = await api(`/api/public/jobs/${job.slug}/apply`, { method: 'POST', body: { ...form, source, resume: { file_name: file.name, content } } });
+      onDone({ ...res, email: form.email.trim() });
     } catch (err) { setError(err.message); } finally { setBusy(false); }
   };
 
@@ -453,20 +456,37 @@ function ApplyForm({ job, questions = [], onDone }) {
   );
 }
 
-function Submitted({ job, email }) {
+function Submitted({ job, result }) {
+  const emailed = result.email_status === 'sent';
+  // It replaces a long form: bring it into view, and move the focus to it for screen readers.
+  const top = useRef(null);
+  useEffect(() => {
+    top.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    top.current?.focus({ preventScroll: true });
+  }, []);
   return (
-    <div className="text-center py-10 animate-fade-up">
+    <div ref={top} tabIndex={-1} className="text-center py-10 animate-fade-up scroll-mt-24 outline-none">
       <svg width="64" height="64" viewBox="0 0 64 64" className="mx-auto" aria-hidden="true">
         <rect x="1" y="1" width="62" height="62" fill="none" stroke="currentColor" className="text-slate-900/15" />
         <path d="M20 33l8 8 16-18" fill="none" stroke="#e14a12" strokeWidth="3" pathLength="1" strokeDasharray="1" style={{ animation: 'draw .7s .15s var(--ease-out-expo) both' }} />
       </svg>
       <p className="eyebrow mt-6">Application received</p>
       <h3 className="display text-page-lg mt-3 text-slate-950">Thank you. We've got it.</h3>
-      <p className="mt-4 text-title text-slate-600 max-w-md mx-auto">Your application for <span className="text-slate-900 font-medium">{job.title}</span> is with our team. A confirmation is on its way to <span className="text-slate-900 font-medium">{email}</span>.</p>
+      <p className="mt-4 text-title text-slate-600 max-w-md mx-auto">Your application for <span className="text-slate-900 font-medium">{job.title}</span> is with our team.{emailed && <> A confirmation is on its way to <span className="text-slate-900 font-medium">{result.email}</span>.</>}</p>
+      {result.messages_path && (
+        <div className="mt-8 mx-auto max-w-lg text-left rounded-[12px] border border-slate-900/10 bg-white px-5 py-4">
+          <p className="flex items-center gap-2 text-ui font-medium text-slate-900"><MessageSquare size={15} className="text-slate-500" />Your private page for this application</p>
+          <p className="mt-1 text-ui text-slate-600">Ask a question, ask for an adjustment, or withdraw. Our replies appear there{emailed ? ', and we email you too' : ''}. Keep the link: anyone who has it can open the page.</p>
+          <div className="mt-3"><CopyLink path={result.messages_path} /></div>
+        </div>
+      )}
       <p className="mt-6 inline-flex items-start gap-2.5 text-left text-ui text-slate-600 bg-white border border-slate-900/10 rounded-[12px] px-4 py-3 max-w-md">
-        <Mail size={15} className="mt-0.5 text-slate-500 shrink-0" />Every update, including any interview invitation, comes to that address. Check your spam folder too.
+        <Mail size={15} className="mt-0.5 text-slate-500 shrink-0" />Updates about your application, including any interview invitation, come to {result.email}. Check your spam folder too.
       </p>
-      <div className="mt-8"><Link to="/careers#roles" className="btn btn-secondary">See other roles</Link></div>
+      <div className="mt-8 flex flex-wrap justify-center gap-3">
+        {result.messages_path && <Link to={result.messages_path} className="btn btn-primary">Open my private page</Link>}
+        <Link to="/careers#roles" className="btn btn-secondary">See other roles</Link>
+      </div>
     </div>
   );
 }
@@ -474,7 +494,7 @@ function Submitted({ job, email }) {
 export function JobPostPage({ slug }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  const [submitted, setSubmitted] = useState('');
+  const [submitted, setSubmitted] = useState(null);
   const root = useReveal();
   useEffect(() => { api(`/api/public/jobs/${encodeURIComponent(slug)}`).then(setData).catch(e => setError(e.message)); }, [slug]);
   const job = data?.job;
@@ -536,6 +556,10 @@ export function JobPostPage({ slug }) {
               <ul className="mt-5 space-y-2.5 text-ui text-slate-600 px-1">
                 {['No account needed', 'Resume + a few details', 'Updates by email at every step'].map(t => <li key={t} className="flex items-center gap-2.5"><Check size={13} className="text-brand-600" />{t}</li>)}
               </ul>
+              <div className="mt-5 pt-4 border-t border-slate-900/10 px-1 space-y-2 text-ui">
+                <p className="text-slate-600">Need an adjustment to apply or interview? <Link to={`/contact?topic=adjustment&job=${encodeURIComponent(job.slug)}`} className="link text-slate-900 font-medium">Tell us</Link></p>
+                <p className="text-slate-600">A question about this role? <Link to={`/contact?topic=question&job=${encodeURIComponent(job.slug)}`} className="link text-slate-900 font-medium">Ask the hiring team</Link></p>
+              </div>
             </aside>
           </section>
 
@@ -546,7 +570,7 @@ export function JobPostPage({ slug }) {
                 <h2 className="display text-display-s sm:text-display-m mt-4 text-slate-950">Apply for<br /><span className="text-slate-500">{job.title}</span></h2>
                 <p className="mt-5 text-body text-slate-600 max-w-xs">Fields marked optional can be skipped. Your resume is all we really need.</p>
               </div>
-              <div className="max-w-[820px]">{submitted ? <Submitted job={job} email={submitted} /> : <ApplyForm job={job} questions={data.self_id_questions || []} onDone={setSubmitted} />}</div>
+              <div className="max-w-[820px]">{submitted ? <Submitted job={job} result={submitted} /> : <ApplyForm job={job} questions={data.self_id_questions || []} onDone={setSubmitted} />}</div>
             </div>
           </section>
         </>

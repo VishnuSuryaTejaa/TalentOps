@@ -28,6 +28,8 @@ import JobBoardsPage from './pages/recruiter/JobBoardsPage';
 import HiringRequestsPage from './pages/manager/HiringRequestsPage';
 import JobKitPage from './pages/manager/JobKitPage';
 import { CareersPage, JobPostPage } from './pages/careers/CareersPages';
+import { ContactPage, PublicThreadPage } from './pages/careers/ContactPages';
+import { MessagesInbox, FeedbackInbox, MyFeedback } from './pages/staff/InboxPage';
 import { getToken } from './lib/api';
 
 // Route table: [pattern, component, roles allowed (admin always allowed)]
@@ -40,6 +42,8 @@ const ROUTES = [
   ['/recruiter/candidates', CandidatesPage, ['recruiter']],
   ['/recruiter/interviews', InterviewsPage, ['recruiter']],
   ['/recruiter/tasks', TasksPage, ['recruiter']],
+  ['/recruiter/messages', MessagesInbox, ['recruiter']],
+  ['/recruiter/messages/:threadId', MessagesInbox, ['recruiter']],
   ['/manager', ManagerOverview, ['hiring_manager']],
   ['/manager/requests', HiringRequestsPage, ['hiring_manager']],
   ['/manager/jobs/:jobId/kit', JobKitPage, ['hiring_manager']],
@@ -51,6 +55,10 @@ const ROUTES = [
   ['/admin/users', UsersPage, []],
   ['/admin/audit', AuditPage, []],
   ['/admin/evaluator', EvaluatorPage, []],
+  ['/admin/feedback', FeedbackInbox, []],
+  ['/admin/feedback/:threadId', FeedbackInbox, []],
+  ['/feedback', MyFeedback, ['recruiter', 'hiring_manager']],
+  ['/feedback/:threadId', MyFeedback, ['recruiter', 'hiring_manager']],
 ];
 
 function Redirect({ to }) {
@@ -94,6 +102,10 @@ export default function App() {
   if (path === '/careers' || path === '/careers/') return <CareersPage />;
   const post = match('/careers/:slug', path);
   if (post) return <JobPostPage slug={post.slug} />;
+  // Writing to the hiring team: no sign-in (the private link is the key; app/api/routes/messages.py)
+  if (path === '/contact' || path === '/contact/') return <ContactPage />;
+  const conversation = match('/messages/:token', path);
+  if (conversation) return <PublicThreadPage token={conversation.token} />;
   if ((path === '/' || path === '') && !getToken()) return <Redirect to="/careers" />;
   return (
     <AuthProvider>

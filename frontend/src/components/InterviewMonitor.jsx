@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Eye, Clock, PhoneOff, Send, Loader2, XCircle, ArrowLeft, ArrowRight, CornerDownRight, Undo2, Lock, MessageSquarePlus, Check, Fingerprint } from 'lucide-react';
+import { Eye, Clock, PhoneOff, Send, Loader2, XCircle, ArrowLeft, ArrowRight, CornerDownRight, Undo2, Lock, MessageSquarePlus, Check, Fingerprint, AlertTriangle } from 'lucide-react';
 import { BrandMark } from './visuals';
 import { api, ApiError } from '../lib/api';
 import { assistantFacts, latestHypotheses } from './workspace/assistantFacts';
@@ -689,6 +689,7 @@ export default function InterviewMonitor({ roomId }) {
 
         {/* ── right: notes to the interviewer ───────────────────────────── */}
         <aside className="flex flex-col min-h-0 border-t lg:border-t-0 lg:border-l border-white/[0.07] bg-ink-2/40">
+          <ReportsLive roomId={roomId} ended={ended} now={now} firstName={data.candidate_name.split(' ')[0]} />
           <CoverageMeter rows={coverageRows} started={started} />
           <div className="eyebrow flex items-center justify-between px-6 h-12 border-b border-white/[0.07] text-cream/60">
             <span className="flex items-center gap-2"><MessageSquarePlus size={13} /> Guide the interviewer</span>
@@ -747,6 +748,65 @@ export default function InterviewMonitor({ roomId }) {
         </aside>
       </div>
     </Shell>
+  );
+}
+
+/* Problems the candidate reports from the room ("I can't hear the interviewer"; app/api/routes/messages.py)
+   as they arrive, and the observers' answers, which the candidate sees at the top of their page. */
+function ReportsLive({ roomId, ended, now, firstName }) {
+  const [items, setItems] = useState([]);
+  const [draft, setDraft] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let alive = true;
+    const get = () => api(`/api/rooms/${roomId}/reports`).then(d => alive && setItems(d.items || [])).catch(() => {});
+    get();
+    const t = ended ? null : setInterval(() => { if (document.visibilityState === 'visible') get(); }, 10_000);
+    return () => { alive = false; if (t) clearInterval(t); };
+  }, [roomId, ended]);
+  const reports = items.filter(i => i.by === 'sender');
+  if (!reports.length) return null;
+  const reply = async (e) => {
+    e.preventDefault();
+    if (!draft.trim() || busy) return;
+    setBusy(true); setError('');
+    try {
+      const d = await api(`/api/rooms/${roomId}/reports/reply`, { method: 'POST', body: { text: draft.trim() } });
+      setItems(d.items || []); setDraft('');
+    } catch (err) { setError(err.message); } finally { setBusy(false); }
+  };
+  const where = (r) => r?.phase === 'lobby' ? 'From the lobby' : r?.phase === 'ended' ? 'After the interview' : r?.turn ? `Turn ${r.turn}` : 'During the interview';
+  return (
+    <section className="border-b border-white/[0.07] bg-rose-500/[0.07]" aria-label={`Reported by ${firstName}`}>
+      <div className="eyebrow flex items-center justify-between px-6 h-12 border-b border-white/[0.07] text-rose-300">
+        <span className="flex items-center gap-2"><AlertTriangle size={13} /> Reported by {firstName}</span>
+        <span className="count bg-white/10 text-cream">{reports.length}</span>
+      </div>
+      <ol className="px-6 py-4 space-y-3 max-h-60 overflow-y-auto" aria-live="polite">
+        {items.map(i => (
+          <li key={i.id} className={i.by === 'team' ? 'pl-3 border-l border-signal-400/50' : ''}>
+            <p className="text-caption text-cream/60">{i.by === 'team' ? `Reply from ${i.name}` : where(i.report)} · {ago(i.at, now)}</p>
+            {i.label && <p className="mt-0.5 text-ui font-medium text-cream">{i.label}</p>}
+            {i.text && <p className="mt-0.5 text-ui leading-relaxed text-cream/80 whitespace-pre-wrap break-words">{i.text}</p>}
+          </li>
+        ))}
+      </ol>
+      {!ended && (
+        <form onSubmit={reply} className="px-6 pb-4">
+          <label htmlFor="report-reply" className="sr-only">Reply to {firstName}</label>
+          <div className="flex gap-2">
+            <input id="report-reply" value={draft} maxLength={4000} onChange={e => setDraft(e.target.value)} placeholder={`Reply to ${firstName}`}
+              className="flex-1 min-w-0 h-9 bg-ink border border-white/15 focus:border-signal-400/60 px-3 text-ui text-cream placeholder:text-cream/60 focus:outline-none" />
+            <button type="submit" disabled={!draft.trim() || busy} className="h-9 px-3 bg-cream text-ink text-caption font-medium hover:bg-white disabled:cursor-not-allowed disabled:bg-white/20 disabled:text-cream/60 inline-flex items-center gap-1.5">
+              {busy ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />} Reply
+            </button>
+          </div>
+          <p className="mt-1.5 text-caption text-cream/60">{firstName} sees your reply at the top of their screen. For example: “You can type your answers instead.”</p>
+          {error && <p className="mt-1.5 text-ui text-rose-300">{error}</p>}
+        </form>
+      )}
+    </section>
   );
 }
 

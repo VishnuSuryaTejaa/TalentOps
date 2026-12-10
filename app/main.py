@@ -429,7 +429,7 @@ def create_app() -> FastAPI:
         except Exception as e:
             raise HTTPException(status_code=500, detail=str(e))
 
-    for name in ("fairness", "interviews", "rooms", "staff", "jobs", "kits", "evaluator", "practice"):
+    for name in ("fairness", "interviews", "rooms", "staff", "jobs", "kits", "evaluator", "practice", "messages"):
         try:
             module = __import__(f"app.api.routes.{name}", fromlist=["router"])
             app.include_router(module.router)

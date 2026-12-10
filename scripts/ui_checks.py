@@ -28,7 +28,7 @@ DARK_ONLY = {
     "components/workspace/AssistantPanel.jsx", "components/workspace/AssistantLog.jsx",
     "components/workspace/ReadCodeView.jsx", "components/workspace/CodeEditor.jsx",
     "components/workspace/RichReply.jsx", "components/workspace/ReplayView.jsx",
-    "pages/staff/PracticePage.jsx", "pages/staff/ReplayPage.jsx",
+    "pages/staff/PracticePage.jsx", "pages/staff/ReplayPage.jsx", "components/RoomHelp.jsx",
 }
 # Clocks and timers: the only two-digit padding left.
 TIMERS = {

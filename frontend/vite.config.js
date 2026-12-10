@@ -38,6 +38,8 @@ function vadAssets() {
 
 export default defineConfig({
   plugins: [tailwindcss(), react(), vadAssets()],
+  // The build's commit, attached to problem reports (src/lib/errorLog.js). Vercel sets the variable.
+  define: { __APP_VERSION__: JSON.stringify((process.env.VERCEL_GIT_COMMIT_SHA || 'dev').slice(0, 7)) },
   server: {
     proxy: {
       '/api': {

@@ -1,5 +1,7 @@
 // Same-origin "/api/..." in production (Vercel routes /api to the FastAPI service);
 // the Vite dev server proxies /api to the local backend (see vite.config.js).
+import { recordError } from './errorLog';
+
 export const API_BASE = import.meta.env.VITE_API_BASE ?? '';
 
 const TOKEN_KEY = 'talentops.token';
@@ -22,15 +24,22 @@ export class ApiError extends Error {
 /** JSON fetch with the staff token attached. Throws ApiError with the server's message. */
 export async function api(path, { method = 'GET', body, headers = {}, raw = false } = {}) {
   const token = getToken();
-  const res = await fetch(`${API_BASE}${path}`, {
-    method,
-    headers: {
-      ...(body !== undefined && !(body instanceof Blob) ? { 'Content-Type': 'application/json' } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...headers,
-    },
-    body: body === undefined ? undefined : (body instanceof Blob ? body : JSON.stringify(body)),
-  });
+  let res;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      method,
+      headers: {
+        ...(body !== undefined && !(body instanceof Blob) ? { 'Content-Type': 'application/json' } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...headers,
+      },
+      body: body === undefined ? undefined : (body instanceof Blob ? body : JSON.stringify(body)),
+    });
+  } catch (err) {
+    recordError(`${method} ${path.split('?')[0]} did not reach the server (${err.message})`, 'network');
+    throw err;
+  }
+  if (res.status >= 500) recordError(`${method} ${path.split('?')[0]} failed with ${res.status}`, 'server');
   if (raw) return res;
   let data = null;
   try { data = await res.json(); } catch { /* empty body */ }

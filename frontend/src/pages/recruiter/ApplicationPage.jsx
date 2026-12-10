@@ -1,10 +1,38 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, Mail, CalendarPlus, Phone, MapPin, Link2, Globe, RefreshCw, Star, XCircle, MessageSquare } from 'lucide-react';
+import { ArrowLeft, Mail, CalendarPlus, Phone, MapPin, Link2, Globe, RefreshCw, Star, XCircle, MessageSquare, ArrowRight } from 'lucide-react';
 import { api } from '../../lib/api';
 import { Link } from '../../lib/router';
-import { Card, Loading, Notice, Avatar, ScoreBar, formatDateTime, Modal } from '../../components/ui';
+import { Card, Loading, Notice, Avatar, ScoreBar, formatDateTime, Modal, Pill } from '../../components/ui';
 import { ScheduleModal } from '../../components/interviews';
 import { AppStatusBadge, MatchBadge, EmailCandidateModal, SOURCE_LABEL, APP_STATUS } from '../../components/hiring';
+import { ThreadStatus } from '../../components/messages';
+import { TAGS } from '../../lib/messages';
+
+/* The candidate's conversation with the hiring team (app/api/routes/messages.py). They write from the private
+   link on their confirmation; there is nothing to open until they have. */
+function MessagesCard({ thread }) {
+  if (thread === undefined) return null;
+  return (
+    <Card title={<>Messages{thread?.message_count > 0 && <span className="count ml-2 align-middle">{thread.message_count}</span>}</>}
+      description={thread ? null : 'The candidate can write to you from the private link on their confirmation.'}>
+      {thread ? (
+        <>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <ThreadStatus status={thread.status} />
+            {(thread.tags || []).filter(t => TAGS[t]).map(t => <Pill key={t} tone={TAGS[t][1]}>{TAGS[t][0]}</Pill>)}
+          </div>
+          {thread.last?.preview && (
+            <p className="mt-3 text-ui text-slate-700 line-clamp-3 break-words">
+              <span className="font-medium text-slate-900">{thread.last.by === 'team' ? 'You' : 'Candidate'}:</span> {thread.last.preview}
+            </p>
+          )}
+          {thread.last?.at && <p className="mt-1 text-caption text-slate-500">{formatDateTime(thread.last.at)}</p>}
+          <Link to={`/recruiter/messages/${thread.id}`} className="btn btn-secondary btn-sm mt-4">Open the conversation <ArrowRight size={13} /></Link>
+        </>
+      ) : <p className="text-body text-slate-600">No messages yet.</p>}
+    </Card>
+  );
+}
 
 function StatusModal({ open, onClose, app, target, onDone }) {
   const [notify, setNotify] = useState(true);
@@ -126,6 +154,7 @@ export default function ApplicationPage({ appId }) {
               {app.portfolio_url && <li className="flex items-center gap-2"><Globe size={14} className="text-slate-500" /><a href={app.portfolio_url} target="_blank" rel="noreferrer noopener" className="truncate text-brand-700">Portfolio</a></li>}
             </ul>
           </Card>
+          <MessagesCard thread={app.thread} />
           {app.interviews?.length > 0 && (
             <Card title="Interviews">
               <ul className="text-body space-y-2">{app.interviews.map(iv => <li key={iv.room_id} className="flex justify-between gap-2"><span className="text-slate-700">{formatDateTime(iv.slot_iso)}</span><Link to="/recruiter/interviews" className="text-brand-700">View</Link></li>)}</ul>

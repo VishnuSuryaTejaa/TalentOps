@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Sparkles, Send, ThumbsUp, ArrowRightCircle, PauseCircle, ThumbsDown, MessageSquare, FlaskConical, Radio, ChevronDown } from 'lucide-react';
+import { ArrowLeft, Sparkles, Send, ThumbsUp, ArrowRightCircle, PauseCircle, ThumbsDown, MessageSquare, FlaskConical, Radio, ChevronDown, AlertTriangle } from 'lucide-react';
 import { api } from '../../lib/api';
 import { Link } from '../../lib/router';
 import { Card, Loading, Notice, Spinner, EmptyState, ScoreBar, DecisionBadge, RecommendationBadge, StatusBadge, formatDateTime, relativeTime } from '../../components/ui';
@@ -414,6 +414,7 @@ export default function ReviewPage({ roomId }) {
 
         <div className="space-y-6 xl:sticky xl:top-28 xl:max-h-[calc(100vh-11rem)] xl:overflow-y-auto">
           <DecisionPanel interview={interview} integrity={integrity?.summary || null} onSaved={(decision) => setInterview(iv => ({ ...iv, decision }))} />
+          <CandidateReportsCard roomId={roomId} onShowAnswer={showAnswer} />
           <SetupSummary interview={interview} />
           {Object.keys(behavior).length > 0 && (
             <Card title="Communication">
@@ -451,7 +452,7 @@ function ReliabilityCard({ data }) {
       {data.degradations.length > 0 ? (
         <ul className="mb-3 space-y-2">
           {data.degradations.map(d => (
-            <li key={d.kind} className="rounded-md bg-signal-50 px-3 py-2 text-caption text-slate-700">{d.text}</li>
+            <li key={d.kind} className="rounded-md bg-signal-100/60 px-3 py-2 text-caption text-slate-700">{d.text}</li>
           ))}
         </ul>
       ) : <p className="mb-3 text-caption text-slate-600">Nothing was degraded: every model call was answered by its usual model.</p>}
@@ -463,6 +464,43 @@ function ReliabilityCard({ data }) {
         ))}
       </dl>
       <p className="mt-3 text-caption text-slate-500">The cost is an estimate at list prices; the free tier is not charged.</p>
+    </Card>
+  );
+}
+
+/* Problems the candidate reported during the interview (app/api/routes/messages.py) and the team's answers.
+   Context for reading the answers: never part of the AI's assessment. Adjustment requests are not shown. */
+function CandidateReportsCard({ roomId, onShowAnswer }) {
+  const [items, setItems] = useState([]);
+  useEffect(() => {
+    let alive = true;
+    api(`/api/rooms/${roomId}/reports`).then(d => alive && setItems(d.items || [])).catch(() => alive && setItems([]));
+    return () => { alive = false; };
+  }, [roomId]);
+  const reports = items.filter(i => i.by === 'sender');
+  if (!reports.length) return null;
+  const where = (r) => r?.phase === 'lobby' ? 'Before the interview' : r?.phase === 'ended' ? 'After the interview'
+    : [r?.turn ? `Turn ${r.turn}` : 'During the interview', r?.stage_label].filter(Boolean).join(' · ');
+  return (
+    <Card title={<>Reported by the candidate <span className="count ml-2 align-middle">{reports.length}</span></>}
+      description="Problems they told us about. Keep them in mind when you read the answers; they are not part of the AI’s assessment.">
+      <ol className="space-y-4">
+        {items.map(i => i.by === 'sender' ? (
+          <li key={i.id}>
+            <p className="flex items-center gap-1.5 text-body font-medium text-slate-900"><AlertTriangle size={14} className="shrink-0 text-rose-600" />{i.label}</p>
+            {i.text && <p className="mt-1 text-body text-slate-700 whitespace-pre-wrap break-words">{i.text}</p>}
+            <p className="mt-1 flex flex-wrap items-center gap-x-2 text-caption text-slate-600">
+              <span>{where(i.report)} · {formatDateTime(i.at, { weekday: undefined, month: undefined, day: undefined })}</span>
+              {i.report?.phase === 'live' && i.report?.turn && <button type="button" className="link font-medium text-slate-800" onClick={() => onShowAnswer({ turn: i.report.turn })}>Show the answer</button>}
+            </p>
+          </li>
+        ) : (
+          <li key={i.id} className="pl-3 border-l-2 border-slate-900/10">
+            <p className="text-caption text-slate-600">Reply from {i.name} · {formatDateTime(i.at, { weekday: undefined, month: undefined, day: undefined })}</p>
+            <p className="mt-0.5 text-body text-slate-700 whitespace-pre-wrap break-words">{i.text}</p>
+          </li>
+        ))}
+      </ol>
     </Card>
   );
 }

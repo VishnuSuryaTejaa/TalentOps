@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Loader2, AlertCircle, CheckCircle2, Info, X, ArrowUpRight } from 'lucide-react';
 
 /* ── formatting ─────────────────────────────────────────────────────────── */
@@ -177,20 +178,40 @@ export function Tabs({ tabs, value, onChange }) {
   );
 }
 
+/* A dialog (WAI-ARIA dialog pattern): focus moves in when it opens, Tab stays inside, Escape closes it, and
+   focus goes back to whatever opened it. Set up once per opening: a parent that re-renders while it is open
+   (a poll, a clock) must not move the focus away from what the person is typing. It is drawn in document.body:
+   inside a bar with a backdrop blur (the app bar) "fixed" would be relative to the bar, not the window. */
 export function Modal({ open, title, onClose, children, footer, wide = false }) {
   const panel = useRef(null);
+  const close = useRef(onClose);
+  useEffect(() => { close.current = onClose; });
   useEffect(() => {
     if (!open) return undefined;
-    const onKey = (e) => { if (e.key === 'Escape') onClose?.(); };
+    const opener = document.activeElement;
+    const onKey = (e) => {
+      if (e.key === 'Escape') close.current?.();
+      if (e.key === 'Tab' && panel.current) {
+        const items = [...panel.current.querySelectorAll('a[href], button, input, textarea, select, summary')].filter(el => !el.disabled && el.offsetParent !== null);
+        if (!items.length) return;
+        const first = items[0], last = items[items.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      }
+    };
     window.addEventListener('keydown', onKey);
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    const first = panel.current?.querySelector('input, textarea, select, button:not([aria-label="Close"])');
+    const first = panel.current?.querySelector('input:not([type="hidden"]), textarea, select, button:not([aria-label="Close"])');
     first?.focus?.();
-    return () => { window.removeEventListener('keydown', onKey); document.body.style.overflow = prev; };
-  }, [open, onClose]);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prev;
+      if (opener && document.contains(opener)) opener.focus?.();
+    };
+  }, [open]);
   if (!open) return null;
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-6" role="dialog" aria-modal="true" aria-label={title}>
       <div className="absolute inset-0 bg-slate-950/45 backdrop-blur-[3px] animate-fade-in" onClick={onClose} />
       <div ref={panel} className={`relative bg-white text-left w-full ${wide ? 'sm:max-w-2xl' : 'sm:max-w-lg'} rounded-t-[18px] sm:rounded-[18px] max-h-[92vh] flex flex-col animate-fade-up`}
@@ -202,7 +223,8 @@ export function Modal({ open, title, onClose, children, footer, wide = false }) 
         <div className="px-6 py-5 overflow-y-auto">{children}</div>
         {footer && <footer className="px-6 py-4 border-t hairline bg-slate-50/60 rounded-b-[18px] flex justify-end gap-2">{footer}</footer>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

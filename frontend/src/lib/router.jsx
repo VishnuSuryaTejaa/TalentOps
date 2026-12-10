@@ -33,17 +33,21 @@ export function match(pattern, path) {
   return params;
 }
 
-export function Link({ to, className, children, ...rest }) {
+/* An in-app link. A caller's onClick runs first (the sidebar closes the phone menu with it); it can stop the
+   navigation with preventDefault. It used to be spread after this handler and replaced it, so a link given
+   any onClick, even an undefined one, reloaded the whole app. */
+export function Link({ to, className, children, onClick, ...rest }) {
   return (
     <a
       href={to}
       className={className}
+      {...rest}
       onClick={(e) => {
-        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0 || rest.target) return;
+        onClick?.(e);
+        if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0 || rest.target) return;
         e.preventDefault();
         navigate(to);
       }}
-      {...rest}
     >
       {children}
     </a>

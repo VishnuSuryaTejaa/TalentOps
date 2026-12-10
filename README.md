@@ -197,6 +197,29 @@ A request that is wrong in itself (HTTP 400, 404, 413 or 422) is not sent down a
 
 **Repeated requests are safe.** A second submit of the same answer returns the current state. An answer that is still being processed is refused for 90 seconds. Evaluation runs once per interview, and "Continue" after the coding stage can be pressed twice.
 
+## Messages and feedback
+
+Candidates, careers-site visitors and staff can all write to a person and get an answer in the same place. A person reads every message, and messages are never put in a model prompt or scored.
+
+- **Contact form** (`/contact`, linked from the careers site's footer and from each job page). The visitor chooses a topic: a question, their application, their interview, an adjustment, a problem with the site, a concern, or something else. They get a private page for the conversation.
+- **A private page for each application.** The confirmation screen and email link to `/messages/<id>.<signature>`. There the candidate can ask a question, ask for an adjustment, read the replies and withdraw the application. The signature is an HMAC of the conversation id with the server secret, so a link can't be guessed and no link is stored.
+- **"Need help?" in the interview room**, in the lobby, during the interview and at the end. The choices fit the moment, and each says what to try first ("You can type your answer instead: press Type"). A problem reported during the interview, such as "I can't hear the interviewer", records the stage and question. The observers see it straight away in the monitor and can answer it; the hiring manager sees it on the review page next to the answers. A reply from the team appears at the top of the candidate's screen within about 20 seconds.
+- **A rating at the end of the interview.** "How was this interview?" on five labelled steps from Very poor to Very good, with an optional comment. It goes to the admins only and is kept apart from the application.
+- **The Feedback button** on every staff page: something is broken, an idea or request, the AI got something wrong, or something else. "Something is broken" asks what you were doing and what went wrong. Technical details (the page, browser, screen size, app version and the last errors on the page) are listed before sending and can be left out. Replies appear in Your feedback (`/feedback`), and a dot on the button shows an unread one.
+- **Inboxes.** Recruiters have Messages, with the number that need a reply. Admins also have Feedback: staff feedback, interview ratings with their average, and site problems that candidates reported. A conversation can be answered, given an internal note that only the team sees, resolved or reopened. A reply is emailed too when email is set up; the private page always has it.
+
+| | Recruiters | Hiring managers | Admins |
+|---|---|---|---|
+| Messages from candidates and visitors | Yes | No | Yes |
+| Problems reported in an interview | Yes | Yes, in the monitor and on the review page | Yes |
+| Adjustment requests | Yes | No | Yes |
+| Interview ratings | No | No | Yes |
+| Staff feedback | Their own | Their own | All of it |
+
+Limits keep a script from flooding the inboxes: 5 contact messages an hour from one connection, 20 replies an hour from one connection and no more than 10 in a row without an answer, 12 messages an hour from one interview room, and 20 feedback reports an hour from one person. The counters are kept per server instance, like the application form's.
+
+The rules are in `app/services/threads.py` and the endpoints in `app/api/routes/messages.py`.
+
 ## Coding tasks (for the Read, Fix and Build stages)
 
 The coding stages give the candidate a real codebase: to read (Read), with bugs to find and fix (Fix), and with a feature to build (Build). Tasks live server-side in `app/tasks/<task>/`:
@@ -508,7 +531,8 @@ app/
   config.py              all settings (read from .env)
   api/routes/            jobs (requests, jobs, applications, careers, emails), staff (login,
                          decisions, dashboards, admin), interviews (scheduling), kits (interview
-                         kits), evaluator (golden set runs, reviewer feedback), fairness
+                         kits), evaluator (golden set runs, reviewer feedback), fairness, messages
+                         (contact form, private pages, room reports, ratings, staff feedback)
   rooms/                 interview rooms: models, room manager, turn-based interview engine, stage
                          engine (Talk → Fix → Defend → Close templates), integrity monitor, REST
   agents/                interviewer, kit designer, evaluator, manager debrief, resume parser,
@@ -517,7 +541,7 @@ app/
   services/              database, email, scheduler, speech (STT/TTS), resume parsing/ingest,
                          job boards, hiring store, interview kits, LLM client, logging, fairness
                          (who passes each stage) and its adverse impact statistics, scoring,
-                         evidence, agreement metrics, golden set
+                         evidence, agreement metrics, golden set, threads (messages and feedback)
   evals/golden_set.json  role-played interviews with known levels, for measuring the evaluator
   tasks/                 coding tasks for Read, Fix and Build (Python, Node, React): repo, tests, bugs, features
   workspace/             task bank loader, Bug Forge, bug validator, sandbox runners (Vercel Sandbox, local),
@@ -526,12 +550,13 @@ app/
   rubric/  embeddings/  llm/
 frontend/src/
   App.jsx                route table + role guards
-  layout/AppShell.jsx    sidebar, breadcrumb, system status
-  lib/                   api client, auth context, tiny history router
+  layout/AppShell.jsx    sidebar (with message counts), breadcrumb, system status, Feedback button
+  lib/                   api client, auth context, tiny history router, error log for problem reports
   components/            design-system UI, interview room, hiring widgets, visuals,
                          workspace/ (the coding workspace: Monaco editor, files, tickets, tests,
                          replay), report/ (the review page's stages, evidence and replay links)
-  pages/                 careers, login, recruiter/*, manager/*, admin/*, staff/* (coding tasks, practice)
+  pages/                 careers (with contact and private message pages), login, recruiter/*, manager/*,
+                         admin/*, staff/* (coding tasks, practice, inboxes)
 db/schema.sql            base database schema
 supabase/migrations/     incremental schema changes
 tests/                   pytest suite (runs offline: no Supabase, Groq or email needed)

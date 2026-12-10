@@ -3,8 +3,8 @@
 * Hiring managers raise hiring requests ("hire for X"), which become recruiter tasks.
 * Recruiters turn a request into a job post, publish it on the careers site (and any
   connected job boards), review applications, and email candidates.
-* Candidates apply on the public careers site without an account; everything after
-  that reaches them by email.
+* Candidates apply on the public careers site without an account; updates reach them by
+  email, and they can write back on their private message page (app/api/routes/messages.py).
 """
 from __future__ import annotations
 
@@ -430,6 +430,10 @@ async def get_application(app_id: str, user: dict = Depends(require_roles("recru
         "experience": cand.get("experience") or [], "education": cand.get("education") or [],
         "resume_text": (cand.get("raw_text") or "")[:20000],
     }
+    # The candidate's messages: recruiters answer them; hiring managers don't see them (adjustment requests).
+    if user["role"] in ("recruiter", "admin"):
+        from app.services import threads
+        view["thread"] = threads.application_summary(app_id)
     return {"application": view}
 
 
@@ -502,6 +506,22 @@ async def rescreen_application(app_id: str, user: dict = Depends(require_roles("
     _load_app(app_id)
     await _screen(app_id)
     return {"application": _app_view(_load_app(app_id))}
+
+
+def withdraw_application(app_id: str) -> bool:
+    """The candidate withdraws (from their private message page). True when an interview is still booked."""
+    app = _load_app(app_id)
+    if app["status"] == "withdrawn":
+        raise HTTPException(409, "You've already withdrawn this application.")
+    if app["status"] in ("hired", "rejected"):
+        raise HTTPException(409, "This application is already closed.")
+
+    def apply(item: dict[str, Any]) -> None:
+        item["status"] = "withdrawn"
+        item.setdefault("history", []).append({"status": "withdrawn", "by": "candidate", "at": store.now_iso()})
+    store.update("applications", app_id, apply)
+    _log("application_withdrawn", {"application_id": app_id, "job_id": app["job_id"]}, "careers_site")
+    return any((i.get("slot_iso") or "") > store.now_iso() for i in app.get("interviews") or [])
 
 
 def link_interview(app_id: str, room_id: str, slot_iso: str) -> None:
@@ -683,13 +703,15 @@ def _url_or_blank(value: str) -> str:
     return value
 
 
-def _confirmation_email(name: str, job_title: str) -> tuple[str, str]:
+def _confirmation_email(name: str, job_title: str, link: str) -> tuple[str, str]:
     first = (name or "there").split()[0]
     return (f"We received your application: {job_title}",
             f"Hi {first},\n\nThanks for applying for the {job_title} role at {settings.COMPANY_NAME}. "
             f"We've received your application and resume.\n\nOur team reviews every application. If your "
             f"experience is a good match, we'll email you to arrange an interview. All updates about your "
-            f"application will come to this email address.\n\nBest regards,\nThe {settings.COMPANY_NAME} Hiring Team\n")
+            f"application will come to this email address.\n\nIf you have a question, need an adjustment "
+            f"or want to withdraw, you can message us here:\n{link}\n\n"
+            f"Best regards,\nThe {settings.COMPANY_NAME} Hiring Team\n")
 
 
 @router.post("/api/public/jobs/{slug}/apply")
@@ -756,9 +778,12 @@ async def apply_to_job(slug: str, body: ApplyIn, request: Request) -> dict[str, 
     except Exception as exc:
         logger.warning("Could not store the self-identification of %s (%s)", app["id"], type(exc).__name__)
 
-    record = await send_email(email, *_confirmation_email(name, job["title"]))
+    from app.services import threads
+    thread_id = threads.application_thread_id(app["id"])
+    confirmation = _confirmation_email(name, job["title"], threads.absolute_link(thread_id))
+    record = await send_email(email, *confirmation)
     store.update("applications", app["id"], lambda a: a["communications"].append({
-        "subject": _confirmation_email(name, job["title"])[0], "status": record.get("status"),
+        "subject": confirmation[0], "status": record.get("status"),
         "by": "system", "at": store.now_iso(), "kind": "confirmation"}))
     # Screen now rather than in the background: a serverless instance may be paused as soon as the
     # response is sent. Capped so the candidate never waits long; the recruiter can re-run it.
@@ -768,4 +793,6 @@ async def apply_to_job(slug: str, body: ApplyIn, request: Request) -> dict[str, 
         logger.warning("Screening for %s did not finish in time: %s", app["id"], exc)
         store.update("applications", app["id"], {"screening": {"status": "failed", "error": "Timed out — re-run from the application page."}})
     _log("application_received", {"application_id": app["id"], "job_id": job["id"], "source": source}, "careers_site")
-    return {"status": "received", "job_title": job["title"]}
+    # The private message page: questions, adjustments and withdrawing, with or without email.
+    return {"status": "received", "job_title": job["title"], "messages_path": threads.link_for(thread_id),
+            "email_status": record.get("status")}

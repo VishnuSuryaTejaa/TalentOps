@@ -7,6 +7,8 @@ import { interviewClient } from './workspace/clients';
 import { FullscreenGate, IntegrityNotice } from './integrity';
 import { useIntegrity } from './useIntegrity';
 import { Adjustments, AiRules, BrowserChecks, SpeakerCheck, WorkspaceTour } from './preflight';
+import { HelpButton, HelpSheet, TeamReplyBanner, RateInterview } from './RoomHelp';
+import { hasWritten } from '../lib/messages';
 import { MIN_CODING_WIDTH, browserName, useDeviceChecks } from './preflightChecks';
 
 /*
@@ -108,6 +110,9 @@ export default function InterviewRoom({ roomId }) {
   const [agentState, setAgentState] = useState('idle'); // speaking | thinking | listening | processing | idle
   const [liveCaption, setLiveCaption] = useState('');
   const [notice, setNotice] = useState('');
+  // "Need help?": false, or the sheet open with an optional choice picked (RoomHelp.jsx)
+  const [help, setHelp] = useState(false);
+  const [wrote, setWrote] = useState(() => hasWritten(roomId));   // once they've written, replies are polled
   const [muted, setMuted] = useState(false);
   const [typing, setTyping] = useState(false);
   const [typedAnswer, setTypedAnswer] = useState('');
@@ -952,12 +957,25 @@ export default function InterviewRoom({ roomId }) {
               </div>
             )}
             {remaining != null && <span className="font-mono text-caption tabular-nums text-cream/80 flex items-center gap-1.5"><Clock size={12} className="text-cream/60" />{formatClock(remaining)}</span>}
+            <HelpButton compact onClick={() => setHelp({})} />
             <button type="button" onClick={handleLeave} className="h-8 px-3 inline-flex items-center gap-1.5 border border-rose-400/40 text-rose-300 hover:bg-rose-500 hover:text-white hover:border-rose-500 text-caption font-medium transition-colors">
               <PhoneOff size={13} /> End
             </button>
           </div>
-        ) : <span className="text-caption text-cream/60">Secure room · {roomId.slice(0, 8)}</span>}
+        ) : (
+          <div className="flex items-center gap-4">
+            {(stage === STAGE.LOBBY || stage === STAGE.ENDED) && <HelpButton onClick={() => setHelp({})} />}
+            <span className="hidden sm:inline text-caption text-cream/60">Secure room · {roomId.slice(0, 8)}</span>
+          </div>
+        )}
       </header>
+
+      <TeamReplyBanner roomId={roomId} active={wrote} />
+      {help && (
+        <HelpSheet pick={help.pick || null} onClose={() => setHelp(false)} roomId={roomId}
+          phase={stage === STAGE.ENDED ? 'ended' : stage === STAGE.LIVE || stage === STAGE.CONNECTING ? 'live' : 'lobby'}
+          hasCoding={coding} turn={progress.q} answerMode={answerMode} onSent={() => setWrote(true)} />
+      )}
 
       <main className="relative z-10 flex-1 flex flex-col">
         {stage === STAGE.LOADING && <div className="m-auto flex items-center gap-3"><span className="flex gap-1">{[0, 1, 2].map(i => <span key={i} className="w-1.5 h-1.5 bg-cream animate-blink" style={{ animationDelay: `${i * 0.2}s` }} />)}</span><span className="eyebrow text-cream/60">Opening your room</span></div>}
@@ -968,6 +986,7 @@ export default function InterviewRoom({ roomId }) {
             <p className="eyebrow mt-6 text-cream/60">Room unavailable</p>
             <h1 className="display text-page-lg mt-3">We can't open this interview.</h1>
             <p className="mt-4 text-body text-cream/60">{blockedMsg}</p>
+            <a href="/contact?topic=interview" className="mt-8 inline-flex items-center gap-1.5 text-ui font-medium text-cream/80 hover:text-cream">Contact the hiring team <ArrowRight size={13} /></a>
           </div>
         )}
 
@@ -991,7 +1010,7 @@ export default function InterviewRoom({ roomId }) {
                     </div>
                   ))}
                 </dl>
-                <div className="mt-5"><Adjustments labels={room.accommodations?.labels} /></div>
+                <div className="mt-5"><Adjustments labels={room.accommodations?.labels} onAsk={() => setHelp({ pick: 'adjustment' })} /></div>
               </div>
             </section>
 
@@ -1172,6 +1191,10 @@ export default function InterviewRoom({ roomId }) {
                 : 'Your session has ended.'}{' '}
               The hiring team will review the conversation and email you about next steps. You can close this tab.
             </p>
+            <RateInterview roomId={roomId} />
+            <button type="button" onClick={() => setHelp({ pick: 'problem' })} className="mt-6 text-ui font-medium text-cream/60 hover:text-cream underline underline-offset-[3px] decoration-white/20">
+              Something went wrong? Tell the hiring team
+            </button>
           </div>
         )}
       </main>

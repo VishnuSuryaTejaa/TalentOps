@@ -264,10 +264,15 @@ export function WorkspaceTour({ rules, defend, build = false, task = null, onClo
 }
 
 /** What has been arranged for the candidate, or how to ask. */
-export function Adjustments({ labels }) {
+/* What has been arranged, and a way to ask for an adjustment: the room's "Need help?" sheet when `onAsk`
+   is given (the candidate can write to the hiring team from the lobby), the invitation email otherwise. */
+export function Adjustments({ labels, onAsk }) {
+  const ask = onAsk && (
+    <button type="button" onClick={onAsk} className="font-medium text-cream underline underline-offset-[3px] decoration-white/30 hover:decoration-cream">Tell the hiring team</button>
+  );
   return labels?.length ? (
-    <p className="text-ui leading-relaxed text-cream/60"><span className="text-cream/80">Arranged for you:</span> {labels.join(', ')}.</p>
+    <p className="text-ui leading-relaxed text-cream/60"><span className="text-cream/80">Arranged for you:</span> {labels.join(', ')}.{ask && <> Need something else? {ask}.</>}</p>
   ) : (
-    <p className="text-ui leading-relaxed text-cream/60">Need an adjustment, such as extra time or typing instead of speaking? Reply to your invitation email before the interview.</p>
+    <p className="text-ui leading-relaxed text-cream/60">Need an adjustment, such as extra time or typing instead of speaking? {ask ? <>{ask} before the interview.</> : 'Reply to your invitation email before the interview.'}</p>
   );
 }
