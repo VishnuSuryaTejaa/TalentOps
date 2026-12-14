@@ -8,6 +8,33 @@ import { AppStatusBadge, MatchBadge, EmailCandidateModal, SOURCE_LABEL, APP_STAT
 import { ThreadStatus } from '../../components/messages';
 import { TAGS } from '../../lib/messages';
 
+/* Each requirement of the job post with the resume line that shows it (app/services/resume_screening.py).
+   Screenings from before this existed have no `requirements` and show only the summary. */
+const EVIDENCE = {
+  strong: ['Shown with results', 'emerald'], used: ['Shown in their work', 'emerald'], listed: ['Only listed', 'amber'], none: ['Not shown', 'slate'],
+};
+const SETTLED_BY = { interview: 'Check in the interview', ask: 'Ask the candidate' };
+
+function RequirementRows({ rows }) {
+  return (
+    <ul className="divide-y divide-slate-100 border-t border-slate-100">
+      {rows.map(r => {
+        const [label, tone] = EVIDENCE[r.level] || [SETTLED_BY[r.check] || 'Not checked', 'slate'];
+        return (
+          <li key={r.id} className="py-3">
+            <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
+              <p className="text-body font-medium text-slate-900 flex-1 min-w-[200px]">{r.text}</p>
+              <Pill tone={tone}>{label}</Pill>
+            </div>
+            <p className="text-caption text-slate-600">{r.must_have ? 'Must-have' : 'Preferred'}{r.years && r.years_found != null ? ` · ${r.years} years asked for, ${r.years_found} years of work in total on the resume` : ''}</p>
+            {(r.quotes || []).map((q, i) => <p key={i} className="mt-1 text-body text-slate-700">“{q}”</p>)}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 /* The candidate's conversation with the hiring team (app/api/routes/messages.py). They write from the private
    link on their confirmation; there is nothing to open until they have. */
 function MessagesCard({ thread }) {
@@ -123,10 +150,13 @@ export default function ApplicationPage({ appId }) {
               <div className="space-y-4">
                 <div className="flex items-center gap-4"><span className="stat text-display-s text-slate-950">{s.score}<span className="text-title font-normal text-slate-500">/100</span></span><div className="flex-1"><ScoreBar value={s.score} /></div><MatchBadge screening={s} /></div>
                 {s.summary && <p className="text-body text-slate-700">{s.summary}</p>}
-                <div className="grid sm:grid-cols-2 gap-4">
-                  <div><p className="eyebrow text-emerald-700 mb-1.5">Strengths</p><ul className="text-body text-slate-700 space-y-1 list-disc pl-4">{(s.strengths || []).map((x, i) => <li key={i}>{x}</li>)}</ul></div>
-                  <div><p className="eyebrow text-amber-700 mb-1.5">Gaps</p><ul className="text-body text-slate-700 space-y-1 list-disc pl-4">{(s.gaps || []).map((x, i) => <li key={i}>{x}</li>)}</ul></div>
-                </div>
+                {s.checks?.length > 0 && <Notice tone="warning"><ul className="space-y-1">{s.checks.map((c, i) => <li key={i}>{c}</li>)}</ul></Notice>}
+                {s.requirements?.length > 0 ? <RequirementRows rows={s.requirements} /> : (
+                  <div className="grid sm:grid-cols-2 gap-4">
+                    <div><p className="eyebrow text-emerald-700 mb-1.5">Strengths</p><ul className="text-body text-slate-700 space-y-1 list-disc pl-4">{(s.strengths || []).map((x, i) => <li key={i}>{x}</li>)}</ul></div>
+                    <div><p className="eyebrow text-amber-700 mb-1.5">Gaps</p><ul className="text-body text-slate-700 space-y-1 list-disc pl-4">{(s.gaps || []).map((x, i) => <li key={i}>{x}</li>)}</ul></div>
+                  </div>
+                )}
               </div>
             ) : s.status === 'failed' ? <p className="text-body text-slate-600">Screening couldn't run ({s.error || 'assistant unavailable'}). Try re-running it.</p>
               : <p className="text-body text-slate-600">Screening the resume against the job post…</p>}

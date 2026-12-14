@@ -20,7 +20,7 @@ export const AppStatusBadge = ({ status }) => { const [l, t] = APP_STATUS[status
 const PRIORITY = { low: ['Low', 'slate'], normal: ['Normal', 'slate'], high: ['High', 'amber'], urgent: ['Urgent', 'rose'] };
 export const PriorityBadge = ({ priority }) => { const [l, t] = PRIORITY[priority] || [priority, 'slate']; return <Pill tone={t}>{l}</Pill>; };
 
-const MATCH = { strong_match: ['Strong match', 'emerald'], match: ['Match', 'brand'], weak_match: ['Weak match', 'amber'], not_a_match: ['Not a match', 'rose'] };
+const MATCH = { strong_match: ['Strong match', 'emerald'], match: ['Match', 'brand'], weak_match: ['Partial match', 'amber'], not_a_match: ['Not a match', 'rose'] };
 export function MatchBadge({ screening }) {
   if (!screening || screening.status === 'pending' || screening.status === 'running') return <span className="eyebrow inline-flex items-center gap-2 text-signal-700"><span className="w-1.5 h-1.5 bg-signal-500 animate-blink" />Screening</span>;
   if (screening.status === 'failed') return <span className="text-caption text-slate-500">Not screened</span>;

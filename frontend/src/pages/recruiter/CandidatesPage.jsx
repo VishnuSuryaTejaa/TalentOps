@@ -3,6 +3,7 @@ import { Search, UserPlus, Upload, CheckCircle2, Circle, CalendarPlus, FileText,
 import { api } from '../../lib/api';
 import { PageHeader, Card, EmptyState, Loading, Notice, Modal, Spinner, StatusBadge, DecisionBadge, Avatar } from '../../components/ui';
 import { ScheduleModal, useInterviews } from '../../components/interviews';
+import { MatchBadge } from '../../components/hiring';
 
 const STEPS = [
   { id: 'upload', label: 'Upload and parse resume' },
@@ -48,6 +49,7 @@ function AddCandidateModal({ open, onClose, onAdded, onSchedule }) {
       let buffer = '';
       let runId = '';
       let failed = '';
+      let screening = null;
       for (;;) {
         const { value, done: finished } = await reader.read();
         if (finished) break;
@@ -61,12 +63,13 @@ function AddCandidateModal({ open, onClose, onAdded, onSchedule }) {
             if (msg.stage === 'DEBRIEF') failed = 'Screening could not complete for this resume.';
             else setDone(d => (d.includes(msg.node) ? d : [...d, msg.node]));
           }
+          if (msg.node === 'screening' && msg.results?.screening) screening = msg.results.screening;
           if (msg.type === 'error') failed = msg.error;
           if (msg.type === 'complete') runId = msg.run_id;
         }
       }
       if (failed) setError(`${failed} The candidate was still added — you can schedule them manually.`);
-      setResult({ ...upload, runId: failed ? '' : runId });
+      setResult({ ...upload, runId: failed ? '' : runId, screening });
       onAdded?.();
     } catch (err) {
       setError(err.message);
@@ -124,6 +127,8 @@ function AddCandidateModal({ open, onClose, onAdded, onSchedule }) {
           <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-body">
             <p className="font-medium text-slate-900">{result.candidate_name}</p>
             <p className="text-slate-600">{result.email || 'No email found in the resume — add one before inviting.'}</p>
+            {result.screening && <div className="mt-3 space-y-1.5"><MatchBadge screening={result.screening} /><p className="text-slate-700">{result.screening.summary}</p>
+              {result.screening.gaps?.length > 0 && <ul className="list-disc pl-4 text-slate-700">{result.screening.gaps.map((g, i) => <li key={i}>{g}</li>)}</ul>}</div>}
           </div>
         )}
       </form>

@@ -494,7 +494,7 @@ async def _screen(app_id: str) -> None:
     try:
         rows = await db.query("candidates", id=app["candidate_id"])
         resume_text = (rows[0].get("raw_text") if rows else "") or ""
-        result = await screen_application(job, resume_text)
+        result = await screen_application(job, resume_text, app.get("name") or "")
         store.update("applications", app_id, {"screening": {"status": "done", **result, "at": store.now_iso()}})
     except Exception as exc:
         logger.warning("Screening %s failed: %s", app_id, exc)

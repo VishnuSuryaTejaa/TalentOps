@@ -82,7 +82,7 @@ async def intake_node(state: PipelineState) -> dict:
 async def screening_node(state: PipelineState) -> dict:
     from app.graph.state import WorkflowStage
     from app.agents.screening import run_screening
-    from app.rubric.rubric import Rubric, verify_rubric, RubricDriftError
+    from app.rubric.rubric import verify_rubric, RubricDriftError
     import logging
     
     run_id = state["run_id"]
@@ -94,8 +94,8 @@ async def screening_node(state: PipelineState) -> dict:
         return {"stage": WorkflowStage.DEBRIEF, "needs_review": True, "report": {"error": "No candidates available for screening", "failed_node": "screening"}}
 
     try:
-        rubric = verify_rubric(state["rubric"])
-        result = run_screening(run_id, state["goal"], rubric, candidates=candidates)
+        verify_rubric(state["rubric"])
+        result = await run_screening(run_id, state["goal"], state.get("standard") or state["goal"], candidates=candidates)
     except RubricDriftError as e:
         logging.getLogger("talentops.nodes").error("Screening node halted due to rubric drift: %s", e)
         raise
@@ -116,13 +116,16 @@ async def screening_node(state: PipelineState) -> dict:
 
     top = shortlist[0]["ref_id"]
 
-    env = _emit(run_id, "screening", result)
+    # The event log keeps the outcome, not the resume quotes behind it.
+    env = _emit(run_id, "screening", {"shortlist": [{k: c[k] for k in ("ref_id", "score", "recommendation", "coverage_rate")}
+                                                    for c in shortlist], "needs_review": result["needs_review"]})
     return {
         "stage": WorkflowStage.COORDINATION,
         "completed": ["screening"],
         "shortlist": shortlist,
         "top_candidate": top,
         "needs_review": result.get("needs_review", False),
+        "results": {"screening": shortlist[0]["screening"]},
         "messages": [env],
     }
 

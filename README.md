@@ -22,7 +22,7 @@ An AI-assisted hiring platform: hiring managers request roles, recruiters publis
 1. **Hiring request**: a manager asks recruiting to hire for a role.
 2. **Job post**: a recruiter writes (or AI-drafts) the job post and publishes it at `/careers/<slug>`. Connected job boards (LinkedIn API, or a signed webhook for Naukri / Indeed / anything else) receive it with a link back to apply.
    **Interview kit:** the AI drafts a structured interview kit from the job post. It holds the competencies the job is assessed on, each with a 1–4 rating scale describing what an answer at each level contains, and the questions every candidate is asked. The recruiter edits it and the hiring manager approves it. Approval freezes a fingerprinted (SHA-256) version. Interviews for the job can only be scheduled once a kit is approved, and each interview keeps its own frozen copy, so later edits never change an interview that's already booked.
-3. **Application**: the candidate applies with a resume (PDF, DOCX or TXT, up to 3 MB). The resume is parsed into a candidate record, a confirmation email is sent, and the application is screened against the job by the LLM (score, strengths, gaps). The form ends with two optional questions, gender and age band. They are used only for the fairness view: the answers are stored apart from the application, and the people who review it never see them.
+3. **Application**: the candidate applies with a resume (PDF, DOCX or TXT, up to 3 MB). The resume is parsed into a candidate record, a confirmation email is sent, and the resume is checked against each requirement of the job post (see [Resume screening](#resume-screening)). The form ends with two optional questions, gender and age band. They are used only for the fairness view: the answers are stored apart from the application, and the people who review it never see them.
 4. **Scheduling**: the recruiter schedules an AI interview and picks its format:
    - **Q&A interview:** the kit's questions (Talk), then a few minutes for the candidate's own questions (Close).
    - **Screen · 30 min** or **Demo · 15 min:** Talk, then Fix (bug tickets in a real codebase), then Defend (questions about their own work on the tickets), then Close. They need a sandbox runner on the server.
@@ -538,7 +538,7 @@ app/
   agents/                interviewer, kit designer, evaluator, manager debrief, resume parser,
                          hiring assistant, screening, consent, reporting, pipeline manager
   graph/                 LangGraph pipeline: state, nodes, supervisor, confidence gate
-  services/              database, email, scheduler, speech (STT/TTS), resume parsing/ingest,
+  services/              database, email, scheduler, speech (STT/TTS), resume parsing/ingest, resume screening,
                          job boards, hiring store, interview kits, LLM client, logging, fairness
                          (who passes each stage) and its adverse impact statistics, scoring,
                          evidence, agreement metrics, golden set, threads (messages and feedback)
@@ -568,6 +568,32 @@ scripts/bug_forge.py        make new bugs for a coding task, prove them, and cal
 scripts/push_env_to_vercel.py   copy settings from .env into the Vercel project
 vercel.json              Vercel Services config (frontend + backend, /api routing)
 ```
+
+## Resume screening
+
+Every resume is checked against the job post's own requirements, one by one. The same rules serve applications from the careers site and **Add a candidate** (`app/services/resume_screening.py`).
+
+1. **Requirements.** The Requirements field is split into must-haves and preferred ones. A heading or a word such as "preferred" or "nice to have" marks the preferred ones. Every applicant for a job is checked against the same list until the post changes. Skills an interview measures ("strong communication") and facts only the candidate knows ("willing to relocate") are listed for the recruiter and never scored.
+2. **What the AI sees.** The name, contact details, links, date of birth, gender, nationality and past years of study are removed first.
+3. **Evidence.** For each requirement the AI gives a level and quotes the resume. It never gives a score. The code keeps a quote only if it is really in the resume. A skill that only appears in a list counts as "only listed", and lines pasted from the job post don't count.
+4. **Grade.** Must-haves decide it, and preferred requirements can't make up for a missing one.
+
+   | Grade | Rule | Score |
+   |---|---|---|
+   | Strong match | Every must-have, at least three quarters of them shown in real work, at least half of the preferred ones, the full years asked for, and a weighted average of 75 or more | 75 to 100 |
+   | Match | Every must-have, at least half of them shown in real work | 55 to 74 |
+   | Partial match | More than half of the must-haves, or all of them but mostly only listed | 30 to 54 |
+   | Not a match | Half of the must-haves or fewer | 0 to 29 |
+
+   Inside the grade, the score is a weighted average: a must-have weighs 3 and a preferred requirement 1; "shown with results" gives 1 point, "shown in their work" 0.85, "only listed" 0.4 (0.6 where the job only asks for familiarity) and "not shown" 0. Fewer years than asked for lowers a requirement's points, and less than half of them counts as missing. More years add nothing, and dates that can't be read change nothing.
+
+**It never rejects anyone.** "Not shown" means the resume doesn't say it, which is something to ask about. Career gaps, how recent a skill is and the names of schools and employers are not scored.
+
+**Where the rules come from.** Vendors publish how their products grade, not their exact weights. The grades follow [Workday HiredScore](https://doc.workday.com/hiredscore/en-us/workday-hiredscore/recruiter-productivity-/reference--candidate-grades.html) (required first, then preferred). Quoted evidence for each criterion follows [Ashby](https://www.ashbyhq.com/blog/product/ai-assisted-application-review). Leaving out names and never rejecting automatically follow [Greenhouse](https://support.greenhouse.io/hc/en-us/articles/41131616864283-Talent-Matching-Data-Processing-FAQ). The weights and score ranges are this project's own and have not been checked against hiring outcomes.
+
+**One model for everyone.** Screening always uses the main model and waits when it is busy. The smaller backup model used elsewhere missed evidence that was there, so applying in a busy minute would have lowered a score. If the main model stays busy, the application shows that screening couldn't run, and a recruiter can press **Re-run**.
+
+**Known limits.** The AI can rate the same line "shown in their work" once and "shown with results" the next time, which moves the score by a few points. Text hidden in a PDF is read like any other text. Applications screened before this change keep their old result until a recruiter presses **Re-run**.
 
 ## Interface rules
 

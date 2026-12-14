@@ -1,77 +1,42 @@
-"""Screening sub-agent: rank the sourced corpus against the JD + frozen rubric."""
+"""Screening sub-agent: check each sourced resume against the role, with the same rules as job applications.
+
+Candidates are ordered by score and never dropped: the recruiter decides who goes further.
+"""
 from __future__ import annotations
 
 import logging
 from typing import Any
 
-from app.embeddings.embedder import get_embedder
-from app.embeddings.store import match, upsert_embedding
-from app.graph.confidence import evaluate_confidence
-from app.rubric.rubric import Rubric
-
 logger = logging.getLogger("talentops.screening")
 
 
-def _coverage(rubric: Rubric, candidate: dict[str, Any]) -> dict[str, Any]:
-    meta = candidate.get("metadata") or {}
-    skills = meta.get("skills") or []
-    profile = meta.get("profile") or {}
-    summary = profile.get("summary") or ""
-    skills_clean = [str(s) for s in skills if s is not None]
-    haystack = " ".join([*skills_clean, str(summary)]).lower()
-    covered = [c.name for c in rubric.competencies if c.name.lower() in haystack]
-    rate = len(covered) / len(rubric.competencies) if rubric.competencies else 0.0
-    return {"covered": covered, "rate": round(rate, 3)}
+async def run_screening(run_id: str, goal: str, standard: str, candidates: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """`standard` is what the recruiter typed under Requirements. Raises when no resume could be screened."""
+    from app.agents.hiring_assistant import screen_application
+    from app.services.database import db
 
-
-def run_screening(run_id: str, goal: str, rubric: Rubric, candidates: list[dict[str, Any]] | None = None, top_k: int = 3) -> dict[str, Any]:
-    if candidates is None:
-        candidates = []
-        
-    embedder = get_embedder()
-    jd_vector = embedder.embed(goal)
-    upsert_embedding(run_id, kind="jd", ref_id="jd", vector=jd_vector, metadata={"goal": goal})
-
-    for cand in candidates:
-        text_to_embed = f"Summary: {cand.get('summary', '')}\nSkills: {', '.join(cand.get('skills') or [])}"
-        cand_vector = embedder.embed(text_to_embed)
-        cand_meta = {
-            "name": cand.get("name", ""),
-            "skills": cand.get("skills") or [],
-            "profile": cand.get("profile") or {"summary": cand.get("summary", "")},
-            "summary": cand.get("summary", ""),
-        }
-        upsert_embedding(run_id, kind="candidate", ref_id=cand["id"], vector=cand_vector, metadata=cand_meta)
-
-    matches = match(run_id, jd_vector, kind="candidate", top_k=top_k)
-    
-    if not matches and candidates:
-        logger.warning("Supabase match returned empty. Proceeding with empty shortlist.")
-
-    shortlist = []
-    for m in matches:
-        cov = _coverage(rubric, m)
-        shortlist.append({
-            "ref_id": m["ref_id"],
-            "similarity": round(m.get("score", 0.0), 3),
-            "coverage_rate": cov["rate"],
-            "covered": cov["covered"],
-        })
-
-    top_sim = shortlist[0]["similarity"] if shortlist else 0.0
-    top_cov = shortlist[0]["coverage_rate"] if shortlist else 0.0
-    confidence = round(0.5 * top_sim + 0.5 * top_cov, 3)
-
-    decision = evaluate_confidence(
-        run_id, source="screening", confidence=confidence,
-        context={"top_candidate": shortlist[0]["ref_id"] if shortlist else None},
-    )
-
-    avg_coverage = round(sum(s["coverage_rate"] for s in shortlist) / len(shortlist), 3) if shortlist else 0.0
+    job = {"title": goal, "requirements": standard, "description": ""}
+    shortlist: list[dict[str, Any]] = []
+    error: Exception | None = None
+    for cand in candidates or []:
+        try:
+            rows = await db.query("candidates", id=cand["id"])
+            resume = (rows[0].get("raw_text") if rows else "") or ""
+            result = await screen_application(job, resume, cand.get("name") or "")
+        except Exception as exc:
+            logger.warning("Run %s: screening %s failed: %s", run_id, cand.get("id"), exc)
+            error = exc
+            continue
+        judged = [r for r in result["requirements"] if r["check"] == "resume"]
+        covered = [r["text"] for r in judged if r["level"] != "none"]
+        shortlist.append({"ref_id": cand["id"], "score": result["score"], "recommendation": result["recommendation"],
+                          "coverage_rate": round(len(covered) / len(judged), 3), "covered": covered, "screening": result})
+    if not shortlist and error:
+        raise error
+    shortlist.sort(key=lambda s: -s["score"])
+    top = shortlist[0] if shortlist else None
     return {
         "shortlist": shortlist,
-        "rubric_coverage_rate": avg_coverage,
-        "confidence": confidence,
-        "needs_review": decision.needs_review,
-        "reason": decision.reason,
+        "needs_review": bool(top) and (top["recommendation"] in ("weak_match", "not_a_match") or bool(top["screening"]["checks"])),
+        "reason": top["screening"]["summary"] if top else "",
     }
